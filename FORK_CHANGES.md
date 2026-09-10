@@ -1,5 +1,22 @@
 # Fork changes — extra Modbus registers
 
+## v0.5.4 — card 3.2.1 — temperatures are now real temperature sensors
+
+The five measured temperatures (intake 16, supply 17, exhaust 18, post-FPX 19, ambient 22) carried
+only a unit and an icon — no `device_class`, no `state_class`. Two consequences:
+
+- Home Assistant's **area** dialog lists only sensors with `device_class: temperature`, so none of
+  them could be picked as the temperature of the room the unit sits in (ambient @22 is the one that
+  measures the air around the indoor unit). Only the heat pump's own sensors showed up there.
+- Without `state_class: measurement` the recorder kept no long-term statistics for them, so their
+  history was limited to the short-term recorder window.
+
+Both classes are now declared per row in the `SENSORS` table and applied by `ModbusGenericSensor`.
+Setpoints (comfort, manual target, bypass thresholds) deliberately keep no `device_class` — they
+would otherwise appear in the room-sensor picker next to the real measurements.
+
+Statistics start from the restart that picks this up; they are not backfilled.
+
 ## v0.5.3 — card 3.2.1 — fix: card intermittently showed "Configuration error"
 
 Bugfix only, no entity or behaviour changes.
