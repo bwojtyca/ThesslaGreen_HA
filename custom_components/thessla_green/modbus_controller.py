@@ -2,11 +2,12 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Dict
+from datetime import datetime, timedelta
+from typing import Callable, Dict
 
 from pymodbus.client import AsyncModbusTcpClient
 
-from .clock import CLOCK_ADDRESS, CLOCK_REGISTER_COUNT
+from .clock import CLOCK_ADDRESS, CLOCK_REGISTER_COUNT, encode_device_clock
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -243,24 +244,30 @@ class ThesslaGreenModbusController:
             except Exception as e:
                 raise ControllerException(f"Exception writing register {address} = {value}: {e}") from e
 
-    async def write_registers(self, address: int, values: list[int]) -> bool:
-        """Write consecutive holding registers in one request (function 16).
+    async def read_clock(self) -> list[int] | None:
+        """Read the device clock registers 0-3 on demand (outside the regular poll)."""
+        async with self._controller_lock:
+            await self._ensure_connected()
+            return await self._try_read_regs(self._client.read_holding_registers, CLOCK_ADDRESS, CLOCK_REGISTER_COUNT)
 
-        Needed where the protocol requires a group to change atomically, e.g. the
-        four device clock registers.
+    async def set_clock(self, local_now: Callable[[], datetime]) -> datetime:
+        """Set the device clock to the next whole second of `local_now()`; return it.
+
+        The time is taken only once the Modbus lock is held, so a poll in progress
+        cannot delay the write past the moment it encodes.
         """
         async with self._controller_lock:
             await self._ensure_connected()
-
+            target = (local_now() + timedelta(seconds=1)).replace(microsecond=0)
+            await asyncio.sleep(max(0.0, (target - local_now()).total_seconds()))
+            values = encode_device_clock(target)
             try:
-                _LOGGER.debug("Writing registers %d-%d = %s (slave=%d)", address, address + len(values) - 1, values, self._slave)
-                result = await self._client.write_registers(address=address, values=values, device_id=self._slave)
-                if result.isError():
-                    raise ControllerException(f"Failed to write registers {address}-{address + len(values) - 1}")
-                _LOGGER.info("Successfully wrote registers %d-%d", address, address + len(values) - 1)
-                return True
+                result = await self._client.write_registers(address=CLOCK_ADDRESS, values=values, device_id=self._slave)
             except Exception as e:
-                raise ControllerException(f"Exception writing registers {address}-{address + len(values) - 1}: {e}") from e
+                raise ControllerException(f"Exception writing the device clock: {e}") from e
+            if result.isError():
+                raise ControllerException("Device rejected the clock write")
+            return target
 
     async def _ensure_connected(self):
         if self._client.connected:

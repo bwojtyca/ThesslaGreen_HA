@@ -1,7 +1,8 @@
 from __future__ import annotations
 import logging
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.config_entries import ConfigEntry
@@ -86,6 +87,8 @@ async def async_setup_entry(
         enabled = ed if ed is not None else (True if req is None else bool(caps.get(req)))
         entities.append(ModbusBinarySensor(coordinator=coordinator, slave=slave, enabled_default=enabled, **cfg))
 
+    entities.append(RekuClockSyncProblemSensor(coordinator=coordinator, slave=slave))
+
     async_add_entities(entities)
 
 
@@ -167,4 +170,47 @@ class ModbusBinarySensor(BinarySensorEntity):
 
     async def async_added_to_hass(self):
         """Register entity with coordinator updates."""
+        self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))
+
+
+# Above this the unit's clock counts as out of sync (a missed DST change is ~3600 s).
+CLOCK_SYNC_TOLERANCE_SECONDS = 5 * 60
+
+
+class RekuClockSyncProblemSensor(BinarySensorEntity):
+    """On when the unit's clock differs from HA local time by more than 5 minutes.
+
+    The weekly Auto schedule runs on the unit's clock, so this flags a schedule that
+    fires at the wrong hours (e.g. after a daylight-saving change the unit missed).
+    """
+
+    _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: ThesslaGreenCoordinator, slave: int):
+        self.coordinator = coordinator
+        self._slave = slave
+        self._attr_name = "Rekuperator Błąd synchronizacji czasu"
+        self._attr_icon = "mdi:clock-alert-outline"
+        self._attr_unique_id = f"thessla_clock_sync_problem_{slave}"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, f"{slave}")},
+            "name": "Rekuperator Thessla",
+            "manufacturer": "Thessla Green",
+            "model": "Modbus Rekuperator",
+        }
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self.coordinator.clock_offset_seconds() is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        offset = self.coordinator.clock_offset_seconds()
+        if offset is None:
+            return None
+        return abs(offset) > CLOCK_SYNC_TOLERANCE_SECONDS
+
+    async def async_added_to_hass(self):
         self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))

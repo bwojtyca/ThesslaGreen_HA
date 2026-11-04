@@ -1,5 +1,22 @@
 # Fork changes — extra Modbus registers
 
+## v0.6.1 — card 3.2.1 — fix: clock sync stopped the unit's clock
+
+**v0.6.0's sync button must not be used** — on firmware 4.92.7 it stopped the clock.
+
+The unit does not keep hundredths of a second: it always reports them as `00`. v0.6.0 wrote the
+current hundredths (e.g. `.16`) and the clock then stood still until the time was set again on the
+unit's panel, freezing the weekly schedule in its current slot. The same write with `.00` runs
+normally (tested on the unit, 4.11.2026).
+
+- The button now writes on the next whole second with hundredths `00`. The time is taken while the
+  Modbus lock is held, so a poll in progress cannot delay the write past the moment it encodes.
+- After writing, the button reads the clock again 3 s later; if it has not moved on, the press fails
+  with "Zegar rekuperatora nie ruszył po zapisie — ustaw godzinę na sterowniku".
+- New `binary_sensor.…_rekuperator_blad_synchronizacji_czasu` (diagnostic, problem): on when the
+  unit's clock differs from HA local time by more than 5 minutes.
+- Removed the generic `write_registers()`; the clock write is the only multi-register write.
+
 ## v0.6.0 — card 3.2.1 — device clock: sensors + "sync with HA" button
 
 The unit keeps its own real-time clock in holding registers 0-3 (BCD `[RRMM] [DDTT] [GGmm] [sscc]`,

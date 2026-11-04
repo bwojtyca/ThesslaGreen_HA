@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 import logging
 
 from homeassistant.components.button import ButtonEntity
@@ -10,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import DOMAIN
-from .clock import CLOCK_ADDRESS, encode_device_clock
+from .clock import decode_device_clock
 from .coordinator import ThesslaGreenCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,11 +55,19 @@ class RekuClockSyncButton(ButtonEntity):
         return self.coordinator.last_update_success
 
     async def async_press(self) -> None:
-        local_now = dt_util.now()
-        registers = encode_device_clock(local_now)
+        controller = self.coordinator.controller
         try:
-            await self.coordinator.controller.write_registers(CLOCK_ADDRESS, registers)
+            written = await controller.set_clock(dt_util.now)
         except Exception as e:  # noqa: BLE001
             raise HomeAssistantError(f"Nie udało się ustawić zegara rekuperatora: {e}") from e
-        _LOGGER.info("Rekuperator clock set to %s", local_now.strftime("%Y-%m-%d %H:%M:%S"))
+
+        # Confirm the clock is running: a few seconds later it must have moved on.
+        await asyncio.sleep(3)
+        device_time = decode_device_clock(await controller.read_clock())
         await self.coordinator.async_request_refresh()
+        if device_time is None or device_time <= written.replace(tzinfo=None):
+            _LOGGER.error("Rekuperator clock not running after sync (reads %s, written %s)", device_time, written)
+            raise HomeAssistantError(
+                "Zegar rekuperatora nie ruszył po zapisie — ustaw godzinę na sterowniku."
+            )
+        _LOGGER.info("Rekuperator clock set to %s and running", written.strftime("%Y-%m-%d %H:%M:%S"))

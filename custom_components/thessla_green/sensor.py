@@ -11,7 +11,6 @@ from homeassistant.util import dt as dt_util
 from . import DOMAIN
 from .modbus_controller import ThesslaGreenModbusController
 from .coordinator import ThesslaGreenCoordinator
-from .clock import CLOCK_ADDRESS, CLOCK_REGISTER_COUNT, decode_device_clock
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -593,12 +592,6 @@ class RekuScheduleSensor(SensorEntity):
 #  Zegar centrali (regs 0-3)
 # =============================
 
-def _device_clock(coordinator: ThesslaGreenCoordinator):
-    """Device wall-clock time from the last poll, naive (no time zone), or None."""
-    holding = coordinator.safe_data.holding
-    return decode_device_clock([holding.get(CLOCK_ADDRESS + i) for i in range(CLOCK_REGISTER_COUNT)])
-
-
 class _ClockEntityBase(SensorEntity):
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -615,7 +608,7 @@ class _ClockEntityBase(SensorEntity):
 
     @property
     def available(self) -> bool:
-        return self.coordinator.last_update_success and _device_clock(self.coordinator) is not None
+        return self.coordinator.last_update_success and self.coordinator.device_clock() is not None
 
     async def async_added_to_hass(self):
         self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))
@@ -637,7 +630,7 @@ class RekuDeviceClockSensor(_ClockEntityBase):
 
     @property
     def native_value(self):
-        device_time = _device_clock(self.coordinator)
+        device_time = self.coordinator.device_clock()
         if device_time is None:
             return None
         return device_time.replace(microsecond=0, tzinfo=dt_util.get_default_time_zone())
@@ -665,10 +658,4 @@ class RekuClockOffsetSensor(_ClockEntityBase):
 
     @property
     def native_value(self):
-        device_time = _device_clock(self.coordinator)
-        read_at = self.coordinator.safe_data.clock_read_at
-        if device_time is None or read_at is None:
-            return None
-        # What HA's local wall clock showed at the moment of the read, without zone.
-        local_time_at_read = dt_util.as_local(dt_util.utc_from_timestamp(read_at)).replace(tzinfo=None)
-        return round((device_time - local_time_at_read).total_seconds())
+        return self.coordinator.clock_offset_seconds()
