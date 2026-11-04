@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 from datetime import timedelta
 
@@ -40,12 +41,9 @@ class ThesslaGreenCoordinator(DataUpdateCoordinator[ControllerData]):
         cur = self.data
         if cur is None:
             return
-        new = ControllerData(
-            holding=dict(cur.holding),
-            input=dict(cur.input),
-            coil=dict(cur.coil),
-            update_interval=cur.update_interval,
-        )
+        # replace() keeps every other field (discrete inputs, clock read time);
+        # building a fresh ControllerData here used to drop them until the next poll.
+        new = dataclasses.replace(cur, holding=dict(cur.holding), coil=dict(cur.coil))
         if input_type == "coil":
             new.coil[address] = bool(value)
         else:

@@ -1,5 +1,25 @@
 # Fork changes — extra Modbus registers
 
+## v0.6.0 — card 3.2.1 — device clock: sensors + "sync with HA" button
+
+The unit keeps its own real-time clock in holding registers 0-3 (BCD `[RRMM] [DDTT] [GGmm] [sscc]`,
+weekday 0 = Monday; the protocol requires all four to be read and written together). The weekly Auto
+schedule runs on that clock, and the unit has **no daylight-saving setting** — on the author's unit it
+was still on summer time a week after the October change, so every schedule slot fired an hour early.
+
+- `sensor.…_rekuperator_zegar_centrali` (diagnostic, timestamp) — what the unit's clock shows. The unit
+  stores no time zone, so the reading is presented as HA local time.
+- `sensor.…_rekuperator_odchylka_zegara` (diagnostic, seconds, positive = unit ahead) — measured against
+  the moment registers 0-3 were read (they are now read first in every poll and timestamped), so the
+  poll duration does not distort it. About +3600 s after the autumn change = still on summer time.
+- `button.…_rekuperator_synchronizuj_zegar_z_ha` (config) — writes HA's current local time to registers
+  0-3 in one function-16 request, then refreshes. HA local time follows DST, so the same button fixes a
+  missed time change. Nothing else on the unit changes. An automation can press it (e.g. weekly and after
+  each DST change) — not shipped here, the integration only provides the button.
+- New `ThesslaGreenModbusController.write_registers()` for atomic multi-register writes.
+- Fix: `apply_optimistic()` rebuilt `ControllerData` without the discrete inputs, so fault binary
+  sensors went unknown between a write and the next poll; it now uses `dataclasses.replace()`.
+
 ## v0.5.4 — card 3.2.1 — temperatures are now real temperature sensors
 
 The five measured temperatures (intake 16, supply 17, exhaust 18, post-FPX 19, ambient 22) carried

@@ -6,6 +6,8 @@ from typing import Dict
 
 from pymodbus.client import AsyncModbusTcpClient
 
+from .clock import CLOCK_ADDRESS, CLOCK_REGISTER_COUNT
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -16,6 +18,10 @@ class ControllerData:
     coil: Dict[int, bool] = field(default_factory=dict)
     discrete: Dict[int, bool] = field(default_factory=dict)
     update_interval: float = 0.0
+    # Wall-clock time (time.time()) right after the device clock registers 0-3 were
+    # read, so the clock offset is measured against the moment of the read rather
+    # than the end of the whole ~35-request poll. None when the read failed.
+    clock_read_at: float | None = None
 
 
 class ControllerException(Exception):
@@ -142,6 +148,16 @@ class ThesslaGreenModbusController:
             # block fail, which we detect below.
             read_ok = 0
 
+            # Device clock first and timestamped: the offset sensor compares it with
+            # HA's clock, so the read time must be known to well under a second.
+            clock_read_at = None
+            regs = await self._try_read_regs(self._client.read_holding_registers, CLOCK_ADDRESS, CLOCK_REGISTER_COUNT)
+            if regs is not None:
+                clock_read_at = time.time()
+                for i, val in enumerate(regs):
+                    data_holding[CLOCK_ADDRESS + i] = val
+                read_ok += len(regs)
+
             for start, count in self._holding_blocks:
                 regs = await self._try_read_regs(self._client.read_holding_registers, start, count)
                 if regs is not None:
@@ -209,7 +225,8 @@ class ThesslaGreenModbusController:
                 input=data_input,
                 coil=data_coil,
                 discrete=data_discrete,
-                update_interval=round(self._last_update_interval, 2)
+                update_interval=round(self._last_update_interval, 2),
+                clock_read_at=clock_read_at,
             )
 
     async def write_register(self, address: int, value: int) -> bool:
@@ -225,6 +242,25 @@ class ThesslaGreenModbusController:
                 return True
             except Exception as e:
                 raise ControllerException(f"Exception writing register {address} = {value}: {e}") from e
+
+    async def write_registers(self, address: int, values: list[int]) -> bool:
+        """Write consecutive holding registers in one request (function 16).
+
+        Needed where the protocol requires a group to change atomically, e.g. the
+        four device clock registers.
+        """
+        async with self._controller_lock:
+            await self._ensure_connected()
+
+            try:
+                _LOGGER.debug("Writing registers %d-%d = %s (slave=%d)", address, address + len(values) - 1, values, self._slave)
+                result = await self._client.write_registers(address=address, values=values, device_id=self._slave)
+                if result.isError():
+                    raise ControllerException(f"Failed to write registers {address}-{address + len(values) - 1}")
+                _LOGGER.info("Successfully wrote registers %d-%d", address, address + len(values) - 1)
+                return True
+            except Exception as e:
+                raise ControllerException(f"Exception writing registers {address}-{address + len(values) - 1}: {e}") from e
 
     async def _ensure_connected(self):
         if self._client.connected:

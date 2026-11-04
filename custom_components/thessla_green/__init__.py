@@ -11,7 +11,7 @@ import os
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor", "switch", "binary_sensor", "select", "number"]
+PLATFORMS = ["sensor", "switch", "binary_sensor", "select", "number", "button"]
 
 # Lovelace card bundled with the integration. It is served from the integration
 # folder and auto-registered as a frontend JS module, so the user does not have

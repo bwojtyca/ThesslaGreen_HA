@@ -26,6 +26,7 @@
   - `switch` — bypass, on/off, zmiana trybu
   - `select` — wybór trybu pracy i sezonu (lato/zima)
   - `number` — ustawienie prędkości wentylatora (0–100%)
+  - `button` — synchronizacja zegara centrali z czasem Home Assistant (zegar i jego odchyłka jako sensory diagnostyczne)
 - Obsługa stanów w czasie rzeczywistym z szybkim odświeżaniem (domyślnie co 30s, konfigurowalne)
 - Wsparcie błyskawicznego wykrywania utraty komunikacji
 - Konfiguracja przez interfejs użytkownika (UI Config Flow)
@@ -69,6 +70,7 @@
   - `switch` — bypass, on/off, mode change
   - `select` — operation modes and season (summer/winter)
   - `number` — set fan speed (0–100%)
+  - `button` — sync the unit's clock to Home Assistant time (clock and its offset as diagnostic sensors)
 - Real-time updates with fast polling (default 30s, configurable)
 - Robust error handling and reconnection logic
 - Easy setup via Home Assistant UI (Config Flow)
