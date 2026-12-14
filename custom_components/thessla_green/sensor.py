@@ -36,10 +36,10 @@ SENSORS = [
     {"name": "Rekuperator Wydajność nawiew", "address": 1280, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:fan"},
     {"name": "Rekuperator Wydajność wywiew", "address": 1281, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:fan"},
     # 1282/1283 drive an optional DUCT heater/cooler on the supply side, not the FPX
-    # pre-heater (its power is the computed "Moc FPX" below). Units without them read
-    # 0 forever, so they start disabled; the card hides its duct coil when they are off.
-    {"name": "Rekuperator Nagrzewnica kanałowa", "address": 1282, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:radiator", "enabled_default": False},
-    {"name": "Rekuperator Chłodnica kanałowa", "address": 1283, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:snowflake", "enabled_default": False},
+    # pre-heater (its power is the computed "Moc FPX" below). The card draws the duct
+    # coil as long as these are enabled, greyed out while idle.
+    {"name": "Rekuperator Nagrzewnica kanałowa", "address": 1282, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:radiator"},
+    {"name": "Rekuperator Chłodnica kanałowa", "address": 1283, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:snowflake"},
     # Nominalny strumień (100%) — referencja do liczenia % i skalowania
     {"name": "Rekuperator Strumień nominalny nawiew", "address": 4354, "input_type": "holding", "scale": 1, "precision": 0, "unit": "m3/h", "icon": "mdi:fan-chevron-up"},
     {"name": "Rekuperator Strumień nominalny wywiew", "address": 4355, "input_type": "holding", "scale": 1, "precision": 0, "unit": "m3/h", "icon": "mdi:fan-chevron-down"},

@@ -1,5 +1,14 @@
 # Fork changes — extra Modbus registers
 
+## v0.7.1 — card 3.3.1 — separate FPX tap targets, duct coil back
+
+- Card: the FPX coil (and the power under it) opens the FPX power history, the temperature
+  behind the FPX opens its own history again, and the "FPX" label is plain text. Without the
+  power sensor the coil falls back to the temperature history.
+- Every device stays drawn, greyed out while idle: `Nagrzewnica kanałowa` / `Chłodnica kanałowa`
+  (1282/1283) are enabled by default again, so the duct coil on the supply side shows on new
+  installs too. v0.7.0 had them disabled, which hid the coil.
+
 ## v0.7.0 — card 3.3.0 — FPX pre-heater power, FPX stage, duct heater renamed
 
 In frost the FPX anti-freeze pre-heater is most of the unit's electricity. On the author's unit,
