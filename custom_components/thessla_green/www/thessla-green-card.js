@@ -15,7 +15,7 @@
  * MUST stay in Polish. Only their on-screen labels are localized.
  */
 
-const TG_VERSION = "3.3.1";
+const TG_VERSION = "3.3.2";
 
 // ---------------------------------------------------------------------------
 //  Entity handling. The card auto-detects the ThesslaGreen entities at runtime
@@ -287,7 +287,7 @@ const cubicBezier = (x1, y1, x2, y2) => {
 };
 const FLOW_SPEED_MIN = 0.1, FLOW_SPEED_MAX = 6;   // seconds per pulse at 100% / 0% work
 const FLOW_CURVE_DEFAULT = [0.01, 0.8, 0.3, 0.85]; // ease-out: steep 0-10%, ~2.6s@10%, fast top
-// The FPX lights up from this estimated power; below it the estimate is noise.
+// The FPX coil lights up from this estimated power; below it the estimate is noise.
 const FPX_SHOWN_FROM_W = 10;
 
 // Optimistic-state locking (Modbus writes + a refresh can take a few seconds).
@@ -375,9 +375,6 @@ class ThesslaGreenCard extends HTMLElement {
   _flow(id) {
     const v = this._num(id);
     return v === null ? "" : `${Math.round(v)} m³/h`;
-  }
-  _watts(w) {
-    return w >= 1000 ? `${(w / 1000).toFixed(1)} kW` : `${Math.round(w)} W`;
   }
   // Colour a benefit stat (thermal balance / benefit index) by the sensor's
   // `status` attribute and expose the human `status_opis` as a tooltip.
@@ -943,7 +940,6 @@ class ThesslaGreenCard extends HTMLElement {
       dFpx: q("d-fpx"),
       fpxCoilLink: q("fpx-coil-link"),
       fpxCoil: q("fpx-coil"),
-      dFpxPower: q("d-fpx-power"),
       dFlowSup: q("d-flow-sup"),
       dFlowExt: q("d-flow-ext"),
       dPctSup: q("d-pct-sup"),
@@ -1124,17 +1120,15 @@ class ThesslaGreenCard extends HTMLElement {
 
           <!-- Intake duct (czerpnia): filter + FPX pre-heater grouped, then supply fan -->
           <g data-mref="filter_wear_sup" class="filt-grp">${filterLayers(98, 70, "fclip-sup", "fmask-sup")}<rect class="hitbox" x="92" y="57" width="12" height="26"/></g>
-          <!-- FPX pre-heater: the coil lights warm while it heats, with its estimated
-               power under the temperature behind it. The coil and the power open the
-               power history (the temperature history when there is no power sensor),
-               the temperature opens its own history, the "FPX" label is plain text. -->
+          <!-- FPX pre-heater: the coil lights warm while it heats and opens the power
+               history (the temperature history when there is no power sensor); the
+               temperature behind it opens its own history; the "FPX" label is plain text. -->
           <text class="tag" x="107" y="53" text-anchor="middle">FPX</text>
           <g data-mref="fpx_power" class="grp" data-el="fpx-coil-link">
             <polyline class="coil" data-el="fpx-coil" points="116,59 122,64 110,70 122,76 116,81"/>
             <rect class="hitbox" x="104" y="57" width="24" height="26"/>
           </g>
           <text class="sub" data-el="d-fpx" data-mref="temp_fpx" x="107" y="97" text-anchor="middle"></text>
-          <text class="sub fpx-power" data-el="d-fpx-power" data-mref="fpx_power" x="107" y="108" text-anchor="middle"></text>
           <g data-mref="flow_supply" class="grp">
             ${fanIcon(160, 70, F.intake, "r")}
             <text class="sub" data-el="d-pct-sup"  x="160" y="97"  text-anchor="middle"></text>
@@ -1459,7 +1453,6 @@ class ThesslaGreenCard extends HTMLElement {
       const fpxW = this._num(en.fpx_power); // fork: estimated FPX power (W)
       const fpxHeating = powerOn && fpxW !== null && fpxW >= FPX_SHOWN_FROM_W;
       e.fpxCoil.classList.toggle("heat", fpxHeating);
-      e.dFpxPower.textContent = fpxHeating ? this._watts(fpxW) : "";
       e.fpxCoilLink.dataset.mref = fpxW === null ? "temp_fpx" : "fpx_power";
       e.dFlowSup.textContent = this._flow(en.flow_supply);
       e.dFlowExt.textContent = this._flow(en.flow_extract);
@@ -1647,7 +1640,6 @@ class ThesslaGreenCard extends HTMLElement {
       .diag .track { fill:none; stroke-width:2.2; opacity:.3; stroke-linecap:round; stroke-linejoin:round; }
       .diag .coil { fill:none; stroke:var(--secondary-text-color); stroke-width:2; stroke-linejoin:round; opacity:.7; transition:.3s; }
       .diag .coil.heat { stroke:var(--tg-warn); opacity:1; }
-      .diag .sub.fpx-power { fill:var(--tg-warn); }
       .diag .cond-coil { fill:none; stroke:var(--secondary-text-color); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; opacity:.5; transition:.3s; }
       .diag .cond-coil.heat { stroke:var(--tg-warn); opacity:1; }
       .diag .cond-coil.cool { stroke:var(--tg-winter); opacity:1; }

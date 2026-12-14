@@ -1,5 +1,11 @@
 # Fork changes — extra Modbus registers
 
+## v0.7.2 — card 3.3.2 — FPX power label removed
+
+- Card: the estimated FPX power is no longer printed on the diagram; the coil's warm colour shows
+  that the FPX heats and a tap on it opens the power history. Under the FPX stays only the
+  temperature behind it (tap: its history). The "FPX" label stays plain text.
+
 ## v0.7.1 — card 3.3.1 — separate FPX tap targets, duct coil back
 
 - Card: the FPX coil (and the power under it) opens the FPX power history, the temperature
