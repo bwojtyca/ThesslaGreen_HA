@@ -1,7 +1,10 @@
 from __future__ import annotations
 import logging
+import time
+from collections import deque
+from statistics import fmean
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import UnitOfTemperature, UnitOfTime, EntityCategory
+from homeassistant.const import UnitOfPower, UnitOfTemperature, UnitOfTime, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.config_entries import ConfigEntry
@@ -32,8 +35,11 @@ SENSORS = [
     # Efektywne wysterowanie wentylatorów (PWM 0..4095 -> %), działa w każdym trybie
     {"name": "Rekuperator Wydajność nawiew", "address": 1280, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:fan"},
     {"name": "Rekuperator Wydajność wywiew", "address": 1281, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:fan"},
-    {"name": "Rekuperator Nagrzewnica", "address": 1282, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:radiator"},
-    {"name": "Rekuperator Chłodnica", "address": 1283, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:snowflake"},
+    # 1282/1283 drive an optional DUCT heater/cooler on the supply side, not the FPX
+    # pre-heater (its power is the computed "Moc FPX" below). Units without them read
+    # 0 forever, so they start disabled; the card hides its duct coil when they are off.
+    {"name": "Rekuperator Nagrzewnica kanałowa", "address": 1282, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:radiator", "enabled_default": False},
+    {"name": "Rekuperator Chłodnica kanałowa", "address": 1283, "input_type": "holding", "scale": 0.02442, "precision": 0, "unit": "%", "icon": "mdi:snowflake", "enabled_default": False},
     # Nominalny strumień (100%) — referencja do liczenia % i skalowania
     {"name": "Rekuperator Strumień nominalny nawiew", "address": 4354, "input_type": "holding", "scale": 1, "precision": 0, "unit": "m3/h", "icon": "mdi:fan-chevron-up"},
     {"name": "Rekuperator Strumień nominalny wywiew", "address": 4355, "input_type": "holding", "scale": 1, "precision": 0, "unit": "m3/h", "icon": "mdi:fan-chevron-down"},
@@ -132,6 +138,8 @@ async def async_setup_entry(
     entities.extend([
         RekuEfficiencySensor(coordinator=coordinator, slave=slave),
         RekuRecoveryPowerSensor(coordinator=coordinator, slave=slave),
+        RekuFpxPowerSensor(coordinator=coordinator, slave=slave),
+        RekuFpxStageSensor(coordinator=coordinator, slave=slave),
         RekuCOPSensor(coordinator=coordinator, slave=slave, power_entity=power_entity),
         RekuScheduleSensor(coordinator=coordinator, slave=slave),
         RekuDeviceClockSensor(coordinator=coordinator, slave=slave),
@@ -143,8 +151,9 @@ async def async_setup_entry(
 class ModbusGenericSensor(SensorEntity):
     """Representation of a standard Modbus sensor."""
 
-    def __init__(self, coordinator: ThesslaGreenCoordinator, name, address, input_type="holding", scale=1.0, precision=0, unit=None, icon=None, slave=1, device_class=None, state_class=None):
+    def __init__(self, coordinator: ThesslaGreenCoordinator, name, address, input_type="holding", scale=1.0, precision=0, unit=None, icon=None, slave=1, device_class=None, state_class=None, enabled_default=True):
         self.coordinator = coordinator
+        self._attr_entity_registry_enabled_default = enabled_default
         self._address = address
         self._input_type = input_type
         self._scale = scale
@@ -284,9 +293,13 @@ class _BaseComputedSensor(SensorEntity):
     def _read_flow_nawiew(self) -> float | None:
         return self._read_holding_scaled(addr=256, scale=1.0)
 
+    def _read_temp_behind_fpx(self) -> float | None:
+        return self._read_input_scaled(addr=19, scale=0.1, precision=1)
+
     def _read_input_scaled(self, addr: int, scale: float, precision: int) -> float | None:
         raw = self.coordinator.safe_data.input.get(addr)
-        if raw is None:
+        # 0x8000 = "no reading" sentinel of the temperature probes (see ModbusGenericSensor)
+        if raw is None or raw == 0x8000:
             return None
         if raw > 0x7FFF:
             raw -= 0x10000
@@ -512,6 +525,105 @@ class RekuCOPSensor(_BaseComputedSensor):
         # ZE ZNAKIEM — ujemny wynik jest sygnałem diagnostycznym (praca „pod prąd"),
         # więc nie chowamy go do 'unavailable'.
         self._attr_native_value = round(p_ben / p_fan, 2)
+
+
+# =============================
+#  FPX pre-heater (anti-freeze)
+# =============================
+
+# Heat that warms air by 1 K at a flow of 1 m³/h: ρ·cp / 3600 ≈ 1.2 · 1005 / 3600 W.
+AIR_HEAT_W_PER_M3H_K = 0.335
+# Without heating, the air behind the FPX is ~0.7–0.8 K warmer than at the intake
+# probe (fans and casing). That rise is not the heater's, so it is subtracted...
+FPX_RISE_WITHOUT_HEATING_K = 0.75
+# ...and below this rise the heater is taken as off.
+FPX_HEATING_RISE_K = 1.0
+# The FPX holds about +1 °C behind itself; warmer air there is not its doing.
+FPX_MAX_TEMP_BEHIND_C = 2.5
+# The heater pulses on and off within a minute, so its power is shown as a mean.
+FPX_AVERAGE_WINDOW_S = 300
+
+FPX_STAGES = {0: "Wyłączony", 1: "FPX1", 2: "FPX2"}
+
+
+class RekuFpxPowerSensor(_BaseComputedSensor):
+    """Estimated electrical power of the FPX pre-heater [W], a 5-minute mean.
+
+    The unit reports no FPX power, and neither 4192 (FPX system engaged) nor 4198
+    (FPX stage) says whether the heater is on right now: both stay on for days while
+    it is idle. Its effect shows in the temperature rise across it, from the intake
+    probe to the probe behind it (TZ2): P = 0.335 · flow · (rise − 0.75 K).
+
+    Checked against the unit's plug meter over 15.11–13.12.2026 (intake down to
+    −14.7 °C): energy within 2 % and ~16 W mean hourly error in frost, while in a
+    light frost at low airflow it reads ~20 % low (tens of watts).
+    """
+
+    def __init__(self, coordinator: ThesslaGreenCoordinator, slave: int):
+        super().__init__(coordinator, slave)
+        self._attr_name = "Rekuperator Moc FPX"
+        self._attr_unique_id = f"thessla_fpx_power_{slave}"
+        self._attr_icon = "mdi:heat-wave"
+        self._attr_device_class = SensorDeviceClass.POWER
+        self._attr_native_unit_of_measurement = UnitOfPower.WATT
+        self._attr_state_class = SensorStateClass.MEASUREMENT
+        self._samples: deque[tuple[float, float]] = deque()
+        self._instant_w = None
+        self._rise_k = None
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "moc_chwilowa": self._instant_w,
+            "przyrost_temperatury": self._rise_k,
+            "grzeje": bool(self._attr_native_value),
+        }
+
+    def _instant_power_w(self) -> float | None:
+        intake = self._read_temp_czerpnia()
+        behind_fpx = self._read_temp_behind_fpx()
+        flow = self._read_flow_nawiew()
+        if None in (intake, behind_fpx, flow):
+            self._rise_k = None
+            return None
+        rise = behind_fpx - intake
+        self._rise_k = round(rise, 1)
+        fpx_engaged = self.coordinator.safe_data.holding.get(4192) != 0  # unknown → don't rule it out
+        if flow <= 0 or not fpx_engaged:
+            return 0.0
+        if rise <= FPX_HEATING_RISE_K or behind_fpx > FPX_MAX_TEMP_BEHIND_C:
+            return 0.0
+        return AIR_HEAT_W_PER_M3H_K * flow * (rise - FPX_RISE_WITHOUT_HEATING_K)
+
+    def _recalc(self):
+        now = time.monotonic()
+        instant = self._instant_power_w()
+        self._instant_w = None if instant is None else round(instant)
+        if instant is not None:
+            self._samples.append((now, instant))
+        while self._samples and now - self._samples[0][0] > FPX_AVERAGE_WINDOW_S:
+            self._samples.popleft()
+        self._attr_native_value = round(fmean(w for _, w in self._samples)) if self._samples else None
+
+
+class RekuFpxStageSensor(_BaseComputedSensor):
+    """FPX anti-freeze stage (holding 4198): Wyłączony / FPX1 / FPX2.
+
+    Replaces the former binary sensor, which showed both stages as plain "on". The
+    stage says the FPX system is engaged, not that the heater draws power right now;
+    that is the "Moc FPX" sensor.
+    """
+
+    def __init__(self, coordinator: ThesslaGreenCoordinator, slave: int):
+        super().__init__(coordinator, slave)
+        self._attr_name = "Rekuperator FPX tryb"
+        self._attr_unique_id = f"thessla_fpx_stage_{slave}"
+        self._attr_icon = "mdi:snowflake-thermometer"
+        self._attr_device_class = SensorDeviceClass.ENUM
+        self._attr_options = list(FPX_STAGES.values())
+
+    def _recalc(self):
+        self._attr_native_value = FPX_STAGES.get(self.coordinator.safe_data.holding.get(4198))
 
 
 # =============================

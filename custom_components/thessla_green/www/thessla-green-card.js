@@ -15,7 +15,7 @@
  * MUST stay in Polish. Only their on-screen labels are localized.
  */
 
-const TG_VERSION = "3.2.1";
+const TG_VERSION = "3.3.0";
 
 // ---------------------------------------------------------------------------
 //  Entity handling. The card auto-detects the ThesslaGreen entities at runtime
@@ -65,8 +65,9 @@ const DEFAULT_ENTITIES = {
   bypass_heat: `sensor.${DEV}rekuperator_bypass_prog_grzanie`, // 4322: free-heating activation °C
   bypass_min: `sensor.${DEV}rekuperator_bypass_prog_min`, // 4321: min outdoor temp for bypass °C
   temp_comfort: `sensor.${DEV}rekuperator_temperatura_komfort`, // 8190: KOMFORT setpoint (bypass ref)
-  heater_pct: `sensor.${DEV}rekuperator_nagrzewnica`, // 1282: secondary/duct heater output %
-  cooler_pct: `sensor.${DEV}rekuperator_chlodnica`, // 1283: duct cooler output %
+  fpx_power: `sensor.${DEV}rekuperator_moc_fpx`, // estimated FPX pre-heater power, W (5-min mean)
+  heater_pct: `sensor.${DEV}rekuperator_nagrzewnica_kanalowa`, // 1282: duct heater output %
+  cooler_pct: `sensor.${DEV}rekuperator_chlodnica_kanalowa`, // 1283: duct cooler output %
   schedule: `sensor.${DEV}rekuperator_harmonogram`, // parsed weekly Auto schedule (attrs)
   // per-mode configured intensities/durations (shown on the mode tiles)
   airing_pct: `sensor.${DEV}rekuperator_wietrzenie_intensywnosc`, // 4230
@@ -120,8 +121,9 @@ const ENTITY_RULES = {
   bypass_heat: { domain: "sensor", suffix: "bypass_prog_grzanie" },
   bypass_min: { domain: "sensor", suffix: "bypass_prog_min" },
   temp_comfort: { domain: "sensor", suffix: "temperatura_komfort" },
-  heater_pct: { domain: "sensor", suffix: "nagrzewnica" },
-  cooler_pct: { domain: "sensor", suffix: "chlodnica" },
+  fpx_power: { domain: "sensor", suffix: "moc_fpx" },
+  heater_pct: { domain: "sensor", suffix: ["nagrzewnica_kanalowa", "nagrzewnica"] },
+  cooler_pct: { domain: "sensor", suffix: ["chlodnica_kanalowa", "chlodnica"] },
   schedule: { domain: "sensor", suffix: "harmonogram" },
   airing_pct: { domain: "sensor", suffix: "wietrzenie_intensywnosc" },
   airing_time: { domain: "sensor", suffix: "wietrzenie_czas" },
@@ -285,6 +287,8 @@ const cubicBezier = (x1, y1, x2, y2) => {
 };
 const FLOW_SPEED_MIN = 0.1, FLOW_SPEED_MAX = 6;   // seconds per pulse at 100% / 0% work
 const FLOW_CURVE_DEFAULT = [0.01, 0.8, 0.3, 0.85]; // ease-out: steep 0-10%, ~2.6s@10%, fast top
+// The FPX lights up from this estimated power; below it the estimate is noise.
+const FPX_SHOWN_FROM_W = 10;
 
 // Optimistic-state locking (Modbus writes + a refresh can take a few seconds).
 const PENDING_TIMEOUT = 15000;
@@ -371,6 +375,9 @@ class ThesslaGreenCard extends HTMLElement {
   _flow(id) {
     const v = this._num(id);
     return v === null ? "" : `${Math.round(v)} m³/h`;
+  }
+  _watts(w) {
+    return w >= 1000 ? `${(w / 1000).toFixed(1)} kW` : `${Math.round(w)} W`;
   }
   // Colour a benefit stat (thermal balance / benefit index) by the sensor's
   // `status` attribute and expose the human `status_opis` as a tooltip.
@@ -934,6 +941,9 @@ class ThesslaGreenCard extends HTMLElement {
       dSupply: q("d-supply"),
       dTarget: q("d-target"),
       dFpx: q("d-fpx"),
+      fpx: q("fpx"),
+      fpxCoil: q("fpx-coil"),
+      dFpxPower: q("d-fpx-power"),
       dFlowSup: q("d-flow-sup"),
       dFlowExt: q("d-flow-ext"),
       dPctSup: q("d-pct-sup"),
@@ -1114,11 +1124,14 @@ class ThesslaGreenCard extends HTMLElement {
 
           <!-- Intake duct (czerpnia): filter + FPX pre-heater grouped, then supply fan -->
           <g data-mref="filter_wear_sup" class="filt-grp">${filterLayers(98, 70, "fclip-sup", "fmask-sup")}<rect class="hitbox" x="92" y="57" width="12" height="26"/></g>
-          <g data-mref="temp_fpx" class="grp">
-            <polyline class="coil" points="116,59 122,64 110,70 122,76 116,81"/>
+          <!-- FPX lights warm while it heats, with its estimated power under the
+               temperature behind it; a tap then opens the power history. -->
+          <g data-mref="temp_fpx" class="grp" data-el="fpx">
+            <polyline class="coil" data-el="fpx-coil" points="116,59 122,64 110,70 122,76 116,81"/>
             <text class="tag" x="107" y="53" text-anchor="middle">FPX</text>
             <text class="sub" data-el="d-fpx" x="107" y="97" text-anchor="middle"></text>
-            <rect class="hitbox" x="104" y="46" width="24" height="54"/>
+            <text class="sub fpx-power" data-el="d-fpx-power" x="107" y="108" text-anchor="middle"></text>
+            <rect class="hitbox" x="104" y="46" width="24" height="66"/>
           </g>
           <g data-mref="flow_supply" class="grp">
             ${fanIcon(160, 70, F.intake, "r")}
@@ -1441,6 +1454,11 @@ class ThesslaGreenCard extends HTMLElement {
       e.dExtract.textContent = this._temp(en.temp_extract);
       e.dSupply.textContent = this._temp(en.temp_supply);
       e.dFpx.textContent = this._temp(en.temp_fpx);
+      const fpxW = this._num(en.fpx_power); // fork: estimated FPX power (W)
+      const fpxHeating = powerOn && fpxW !== null && fpxW >= FPX_SHOWN_FROM_W;
+      e.fpxCoil.classList.toggle("heat", fpxHeating);
+      e.dFpxPower.textContent = fpxHeating ? this._watts(fpxW) : "";
+      e.fpx.dataset.mref = fpxW === null ? "temp_fpx" : "fpx_power";
       e.dFlowSup.textContent = this._flow(en.flow_supply);
       e.dFlowExt.textContent = this._flow(en.flow_extract);
       const ps = this._num(en.eff_sup) ?? this._num(en.fan_supply_pct); // true % (272), else dac
@@ -1625,7 +1643,9 @@ class ThesslaGreenCard extends HTMLElement {
       .diag .bp.show { display:inline; }
       .diag .ah { fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
       .diag .track { fill:none; stroke-width:2.2; opacity:.3; stroke-linecap:round; stroke-linejoin:round; }
-      .diag .coil { fill:none; stroke:var(--secondary-text-color); stroke-width:2; stroke-linejoin:round; opacity:.7; }
+      .diag .coil { fill:none; stroke:var(--secondary-text-color); stroke-width:2; stroke-linejoin:round; opacity:.7; transition:.3s; }
+      .diag .coil.heat { stroke:var(--tg-warn); opacity:1; }
+      .diag .sub.fpx-power { fill:var(--tg-warn); }
       .diag .cond-coil { fill:none; stroke:var(--secondary-text-color); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; opacity:.5; transition:.3s; }
       .diag .cond-coil.heat { stroke:var(--tg-warn); opacity:1; }
       .diag .cond-coil.cool { stroke:var(--tg-winter); opacity:1; }
@@ -1804,7 +1824,7 @@ class ThesslaGreenCard extends HTMLElement {
 // ---------------------------------------------------------------------------
 const EDITOR_ROLES = [
   "power", "mode_switch", "mode_state", "speed", "special", "season",
-  "bypass", "bypass_open", "temp_intake", "temp_supply", "temp_extract", "temp_fpx",
+  "bypass", "bypass_open", "temp_intake", "temp_supply", "temp_extract", "temp_fpx", "fpx_power",
   "flow_supply", "flow_extract", "efficiency", "recovery_power", "cop",
   "filter_change", "alarm", "error", "comfort", "erv",
 ];
@@ -1821,6 +1841,7 @@ const EDITOR_I18N = {
     bypass: "Bypass enable (switch)", bypass_open: "Bypass open — actuator (binary_sensor)",
     temp_intake: "Temperature — intake", temp_supply: "Temperature — supply",
     temp_extract: "Temperature — extract", temp_fpx: "Temperature — after FPX",
+    fpx_power: "FPX pre-heater power (estimated)",
     flow_supply: "Airflow — supply", flow_extract: "Airflow — extract",
     efficiency: "Efficiency", recovery_power: "Thermal balance", cop: "Thermal benefit index",
     filter_change: "Filter change", alarm: "Warning (E group)", error: "Error (S, blocking)",
@@ -1837,6 +1858,7 @@ const EDITOR_I18N = {
     bypass: "Bypass — włączenie (switch)", bypass_open: "Bypass otwarty — siłownik (binary_sensor)",
     temp_intake: "Temperatura — czerpnia", temp_supply: "Temperatura — nawiew",
     temp_extract: "Temperatura — wywiew", temp_fpx: "Temperatura — za FPX",
+    fpx_power: "Moc FPX (szacowana)",
     flow_supply: "Strumień — nawiew", flow_extract: "Strumień — wywiew",
     efficiency: "Sprawność", recovery_power: "Bilans termiczny", cop: "Wskaźnik korzyści termicznej",
     filter_change: "Wymiana filtrów", alarm: "Ostrzeżenie (grupa E)", error: "Błąd (S, blokujący)",

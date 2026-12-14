@@ -33,7 +33,7 @@ BINARY_SENSORS = [
 
     {"name": "Rekuperator Error", "address": 8193, "input_type": "holding", "device_class": "problem"},
     {"name": "Rekuperator fpx flaga", "address": 4192, "input_type": "holding", "icon_on": "mdi:flag", "icon_off": "mdi:flag-outline"},
-    {"name": "Rekuperator FPX tryb", "address": 4198, "input_type": "holding", "icon_on": "mdi:fan-alert", "icon_off": "mdi:fan"},
+    # 4198 (FPX stage 0/1/2) is the enum sensor "Rekuperator FPX tryb" in sensor.py.
     {"name": "Rekuperator Zabezpieczenie termiczne nagrzewnicy", "address": 8208, "input_type": "holding", "device_class": "safety"},
     {"name": "Rekuperator lato zima", "address": 4209, "input_type": "holding", "icon_on": "mdi:sun-thermometer", "icon_off": "mdi:snowflake"},
     {"name": "Rekuperator Wymiana Filtrów", "address": 8444, "input_type": "holding", "icon_on": "mdi:air-filter", "icon_off": "mdi:fan-alert"},

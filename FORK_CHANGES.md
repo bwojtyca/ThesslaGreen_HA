@@ -1,5 +1,36 @@
 # Fork changes — extra Modbus registers
 
+## v0.7.0 — card 3.3.0 — FPX pre-heater power, FPX stage, duct heater renamed
+
+In frost the FPX anti-freeze pre-heater is most of the unit's electricity. On the author's unit,
+29.11–3.12.2026 with the intake down to −14.7 °C, it took 11–18 kWh a day against ~1.5 kWh for the
+fans, peaking at 1.9 kW. Nothing in the integration showed it: the unit reports no FPX power, and
+neither 4192 (FPX system engaged) nor 4198 (FPX stage) says whether the heater is on right now. Both
+stay on for days while it is idle, as the protocol notes.
+
+- New `sensor.…_rekuperator_moc_fpx` (W, power, measurement): estimated FPX power from the temperature
+  rise across the heater, intake probe (16) to the probe behind it (19, TZ2):
+  `0.335 W/(m³/h·K) · supply flow (256) · (rise − 0.75 K)`. Taken as 0 when the rise is ≤ 1.0 K,
+  when the air behind the FPX is above 2.5 °C (the FPX holds about +1 °C there), when the flow is 0, or
+  when 4192 says the FPX system is off. The heater pulses within a minute, so the state is a 5-minute
+  mean. Attributes: `moc_chwilowa` (instant estimate, W), `przyrost_temperatury` (K) and `grzeje`.
+  Checked against a plug meter on the unit (15.11–13.12.2026): energy within 2 % and ~16 W mean hourly
+  error in frost. In a light frost at low airflow it reads ~20 % low, which is tens of watts.
+- `Rekuperator FPX tryb` (4198) is now an enum sensor (`Wyłączony` / `FPX1` / `FPX2`) instead of a
+  binary sensor that showed both stages as "on". **The old `binary_sensor.…_fpx_tryb` is no longer
+  provided; delete it from the entity registry after updating.**
+- 1282/1283 renamed to `Rekuperator Nagrzewnica kanałowa` / `Chłodnica kanałowa`: they drive an
+  optional duct heater/cooler on the supply side, not the FPX. They now start disabled on new installs.
+  Entity ids of existing installs stay the same.
+- Temperatures read as 0x8000 ("no reading") now make the computed sensors unavailable instead of
+  feeding −3276.8 °C into them.
+- Card 3.3.0: the FPX coil on the intake duct turns warm while the FPX heats (≥ 10 W) and shows the
+  estimated power under the temperature behind it. A tap then opens the power history, or the
+  temperature history when the sensor is missing. The duct heater coil on the supply side is hidden
+  when the duct heater/cooler entities are disabled, so disable them on units without a duct heater.
+  New role `fpx_power` (auto-detected by suffix `moc_fpx`); `heater_pct`/`cooler_pct` also match the
+  new `…_kanalowa` suffixes.
+
 ## v0.6.1 — card 3.2.1 — fix: clock sync stopped the unit's clock
 
 **v0.6.0's sync button must not be used** — on firmware 4.92.7 it stopped the clock.
