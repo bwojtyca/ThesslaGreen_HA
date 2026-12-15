@@ -1,5 +1,13 @@
 # Fork changes — extra Modbus registers
 
+## v0.7.4 — card 3.4.1 — schedule chart in the list row, device icon
+
+- Card (`mode_control: select`): in Auto the schedule chart sits next to the mode button, 34 px high
+  like the button and the Manual slider; its date and hour labels hang below it at a fixed size, in
+  the card's bottom margin, so the card does not grow. With tiles the chart stays under them.
+- Card: the header icon is the unit (mdi:hvac) instead of the power symbol, since a tap on it opens
+  the device page and no longer switches anything.
+
 ## v0.7.3 — card 3.4.0 — mode list, diagram-only option, no power toggle on the card
 
 - Card: new option `mode_control: select` (also in the visual editor as "Mode selector: Tiles /

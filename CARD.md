@@ -36,8 +36,9 @@ entities: {}               # override auto-detection per role (see the editor)
 ```
 
 - **Language** follows the HA user (pl/en). Values written to `select` entities stay Polish.
-- **Power**: the header icon shows whether the unit runs and opens the device page; the card has no
-  power toggle (switch the unit off on the device page).
+- **Power**: the header icon (the unit, mdi:hvac) shows whether the unit runs and opens the device
+  page; the card has no power toggle (switch the unit off on the device page). With
+  `mode_control: select` the Auto schedule chart sits next to the mode button.
 - **Modes**: Auto/Manual toggle + special functions in one grid; Temporary is a read-only
   indicator. The active mode takes over the UI; the intensity slider shows only in Manual.
   With `mode_control: select` the same choices sit in a list behind one button, next to the

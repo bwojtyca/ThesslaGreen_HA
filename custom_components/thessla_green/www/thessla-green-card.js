@@ -15,7 +15,7 @@
  * MUST stay in Polish. Only their on-screen labels are localized.
  */
 
-const TG_VERSION = "3.4.0";
+const TG_VERSION = "3.4.1";
 
 // ---------------------------------------------------------------------------
 //  Entity handling. The card auto-detects the ThesslaGreen entities at runtime
@@ -209,6 +209,8 @@ const ICONS = {
   bypass: "M12 14a2 2 0 0 1 2 2a2 2 0 0 1-2 2a2 2 0 0 1-2-2a2 2 0 0 1 2-2m11.46-5.14l-1.59 6.89L15 14.16l3.8-2.38A7.97 7.97 0 0 0 12 8c-3.95 0-7.23 2.86-7.88 6.63l-1.97-.35C2.96 9.58 7.06 6 12 6c3.58 0 6.73 1.89 8.5 4.72z",
   alert: "M13,14H11V10H13M13,18H11V16H13M1,21H23L12,2L1,21Z",
   chevronDown: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
+  // mdi:hvac — the unit itself; the header icon shows whether it runs, it does not switch it
+  unit: "M8.58 14C8.3 13.55 8.11 13.03 8.06 12.5H15.94C15.89 13.03 15.7 13.55 15.47 14H8.58M12 16C10.97 16 10.08 15.61 9.38 15H14.63C13.92 15.61 13.03 16 12 16M12 8C13.03 8 13.92 8.39 14.63 9H9.38C10.08 8.39 10.97 8 12 8M8.58 10H15.42C15.7 10.45 15.89 10.97 15.94 11.5H8.06C8.11 10.97 8.3 10.45 8.58 10M3 3V21H21V3H3M12 18C8.67 18 6 15.33 6 12S8.67 6 12 6 18 8.67 18 12 15.33 18 12 18Z",
 };
 
 // Airflow stream colours (semantic — always shown, in both palettes).
@@ -816,7 +818,13 @@ class ThesslaGreenCard extends HTMLElement {
     const axis = `<svg viewBox="0 0 ${W} 12" class="sch-axis-svg">
         <circle class="sch-now-d" cx="${xn}" cy="2.5" r="2"/>${labels}
       </svg>`;
-    return { plot, axis };
+    // The same labels as text at a fixed size, for the half-width chart in the list row (an SVG axis
+    // would shrink with the chart); positions in % of the chart width.
+    const pct = (x) => `${(Number(x) / W * 100).toFixed(2)}%`;
+    const labelsHtml = labels.replace(/<text class="sch-tick( sch-date)?" x="([\d.]+)"[^>]*>([^<]*)<\/text>/g,
+      (m, date, x, text) => `<span class="${date ? "sch-date" : ""}" style="left:${pct(x)}">${text}</span>`);
+    const axisHtml = `<i class="sch-now-d" style="left:${pct(xn)}"></i>${labelsHtml}`;
+    return { plot, axis, axisHtml };
   }
 
   // Weekly calendar: rows = days (locale first-weekday order), cols = 00–24h.
@@ -914,8 +922,15 @@ class ThesslaGreenCard extends HTMLElement {
               <span class="speed-cap" data-el="speed-cap">${t("intensity")}</span>
             </div>
           </div>`;
+    // Mini schedule chart, shown while Auto is the mode: under the tiles, or in the list row.
+    const schedMini = `<div class="sched-mini" data-el="sched-mini" hidden>
+            <div class="sch-box"><div class="sch-plot" data-el="sched-plot"></div></div>
+            <div class="sch-axis" data-el="sched-axis"></div>
+            <div class="sch-tip" data-el="sched-tip"></div>
+          </div>`;
     // The mode choice: the tiles with the slider under them, or (mode_control: select) one row with a
-    // button whose list opens upwards over the card, and the slider next to it.
+    // button whose list opens upwards over the card, and next to it the slider (Manual) or the
+    // schedule chart (Auto).
     const modeRows = modeItems.map((item) =>
       `<button class="mrow${item.readOnly ? " ro" : ""}" data-kind="${item.kind}" data-val="${item.val}" role="option" aria-selected="false">
          ${this._icon(item.icon)}<span class="mrow-label">${item.label}</span><small class="msub"></small></button>`).join("");
@@ -929,6 +944,7 @@ class ThesslaGreenCard extends HTMLElement {
               <div class="mmenu" data-el="mmenu" role="listbox" hidden>${modeRows}</div>
             </div>
             ${speedRow}
+            ${schedMini}
           </div>`
       : `<div class="modes" data-el="modes">${modeTiles}</div>
           ${speedRow}`;
@@ -938,7 +954,7 @@ class ThesslaGreenCard extends HTMLElement {
       <ha-card>
         <div class="wrap" data-off="false" data-accent="${c.accent}">
           <header>
-            <button class="dev" data-el="power" title="${t("device")}">${this._icon(ICONS.power)}</button>
+            <button class="dev" data-el="power" title="${t("device")}">${this._icon(ICONS.unit)}</button>
             <span class="title" data-el="title" title="${t("device")}">${c.name || t("name")}</span>
             <div class="head-right">
               <button class="warn" data-el="warn" hidden>${this._icon(ICONS.alert)}</button>
@@ -954,12 +970,7 @@ class ThesslaGreenCard extends HTMLElement {
 
           ${modeControl}
 
-          <!-- Mini schedule chart: shown under the tiles when Auto is active -->
-          <div class="sched-mini" data-el="sched-mini" hidden>
-            <div class="sch-box"><div class="sch-plot" data-el="sched-plot"></div></div>
-            <div class="sch-axis" data-el="sched-axis"></div>
-            <div class="sch-tip" data-el="sched-tip"></div>
-          </div>
+          ${c.mode_control === "select" ? "" : schedMini}
 
           <!-- Bypass: its own section — toggle (enable/disable the function) plus
                readable state (open / closed / disabled) and its config. -->
@@ -1499,7 +1510,6 @@ class ThesslaGreenCard extends HTMLElement {
       e.mchipIc.innerHTML = current ? this._icon(current.icon) : "";
       e.mchipText.textContent = current ? [current.label, current.sub].filter(Boolean).join(" · ") : "—";
       e.mchip.classList.toggle("accent", !!current && current.kind === "special");
-      e.ctlRow.classList.toggle("solo", e.speedRow.hidden);
       if (!powerOn && this._menuOpen) this._setMenuOpen(false);
     }
 
@@ -1665,9 +1675,10 @@ class ThesslaGreenCard extends HTMLElement {
       const autoActive = mode === 0 && !(specialActive && !autoTrig);
       const r = this._config.show_schedule && autoActive ? this._renderScheduleMini() : null;
       e.schedPlot.innerHTML = r ? r.plot : "";
-      if (e.schedAxis) e.schedAxis.innerHTML = r ? r.axis : "";
+      if (e.schedAxis) e.schedAxis.innerHTML = !r ? "" : e.ctlRow ? r.axisHtml : r.axis;
       e.schedMini.hidden = !r;
     }
+    if (e.ctlRow) e.ctlRow.classList.toggle("solo", e.speedRow.hidden && e.schedMini.hidden);
     if (e.schedCal) {
       const html = this._config.show_calendar ? this._renderCalendar() : "";
       e.schedCal.innerHTML = html;
@@ -1802,8 +1813,16 @@ class ThesslaGreenCard extends HTMLElement {
       .ctl-row { position:relative; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
       .ctl-row.solo .mode-pick { grid-column:1 / -1; }
       .ctl-row .speed-row { min-width:0; }
-      /* the slider matches the button next to it: 34 px with its border, same corner radius */
-      .ctl-row .speed-input { box-sizing:border-box; border-radius:12px; }
+      /* the slider and the schedule chart match the button next to them: 34 px with the border, same
+         corner radius; the chart's labels hang below the row, in the card's bottom margin */
+      .ctl-row .speed-input, .ctl-row .sch-box { box-sizing:border-box; border-radius:12px; }
+      .ctl-row .sched-mini { min-width:0; }
+      .ctl-row .sch-axis { position:absolute; left:0; right:0; top:100%; height:12px; margin-top:1px; }
+      .ctl-row .sch-axis span { position:absolute; top:0; transform:translateX(-50%); font-size:9.5px;
+                                font-weight:600; line-height:12px; color:var(--secondary-text-color); white-space:nowrap; }
+      .ctl-row .sch-axis span.sch-date { font-weight:700; }
+      .ctl-row .sch-axis .sch-now-d { position:absolute; top:-3px; width:4px; height:4px; margin-left:-2px;
+                                      border-radius:50%; background:var(--primary-text-color); }
       .mode-pick { min-width:0; }
       .mchip { width:100%; height:34px; box-sizing:border-box; display:flex; align-items:center; gap:6px;
                padding:0 8px 0 10px; border-radius:12px; background:var(--secondary-background-color);
