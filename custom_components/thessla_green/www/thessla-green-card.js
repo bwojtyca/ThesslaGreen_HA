@@ -1957,6 +1957,7 @@ const EDITOR_I18N = {
     show_bypass: "Bypass section", show_metrics: "Statistics section", functions: "Special functions shown", metrics: "Statistics shown",
     show_schedule: "Schedule chart (under Auto)", show_calendar: "Schedule calendar",
     accent: "Colours", accent_theme: "Home Assistant theme", accent_thessla: "ThesslaGreen",
+    mode_control: "Mode selector", mode_control_tiles: "Tiles", mode_control_select: "Drop-down list",
     entities: "Entities (override auto-detection)",
     power: "Power (switch)", mode_switch: "Mode Auto/Manual (switch)", mode_state: "Mode state (sensor)",
     speed: "Intensity (number)", special: "Special functions (select)", season: "Season (select)",
@@ -1974,6 +1975,7 @@ const EDITOR_I18N = {
     show_bypass: "Sekcja bypass", show_metrics: "Sekcja statystyk", functions: "Widoczne funkcje specjalne", metrics: "Widoczne statystyki",
     show_schedule: "Wykres harmonogramu (przy Auto)", show_calendar: "Kalendarz harmonogramu",
     accent: "Kolory", accent_theme: "Motyw Home Assistant", accent_thessla: "ThesslaGreen",
+    mode_control: "Wybór trybu", mode_control_tiles: "Kafelki", mode_control_select: "Lista rozwijana",
     entities: "Encje (nadpisanie auto-wykrywania)",
     power: "Zasilanie (switch)", mode_switch: "Tryb Auto/Ręczny (switch)", mode_state: "Stan trybu (sensor)",
     speed: "Intensywność (number)", special: "Funkcje specjalne (select)", season: "Sezon (select)",
@@ -2046,6 +2048,18 @@ class ThesslaGreenCardEditor extends HTMLElement {
         },
       },
       {
+        name: "mode_control",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "tiles", label: t("mode_control_tiles") },
+              { value: "select", label: t("mode_control_select") },
+            ],
+          },
+        },
+      },
+      {
         name: "functions",
         selector: {
           select: {
@@ -2088,6 +2102,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
       show_schedule: c.show_schedule !== false,
       show_calendar: c.show_calendar === true,
       accent: c.accent === "thessla" ? "thessla" : "theme",
+      mode_control: c.mode_control === "select" ? "select" : "tiles",
       functions: Array.isArray(c.functions) ? c.functions : SPECIAL_FUNCTIONS.map((f) => f.option),
       metrics: Array.isArray(c.metrics) ? c.metrics : STATS.map((s) => s.key),
       ...(c.entities || {}),
@@ -2140,6 +2155,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
     // Advanced (YAML-only) flow-speed curve — preserve it across visual edits.
     if (Array.isArray(this._config.flow_curve)) out.flow_curve = this._config.flow_curve;
     if (value.accent === "thessla") out.accent = "thessla";
+    if (value.mode_control === "select") out.mode_control = "select"; // tiles is the default
     const allFns = SPECIAL_FUNCTIONS.map((f) => f.option);
     if (Array.isArray(value.functions) && value.functions.length && value.functions.length < allFns.length) {
       out.functions = value.functions;
