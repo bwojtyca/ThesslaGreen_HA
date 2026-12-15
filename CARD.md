@@ -23,8 +23,11 @@ type: custom:thessla-green-card
 name: Rekuperator          # header title (default: localized)
 speed_step: 5              # −/+ intensity step (%)
 show_diagram: true         # airflow schematic
+show_status: true          # grey summary line under the diagram (mode · % · m³/h)
 show_metrics: true         # efficiency / thermal balance / benefit index
 accent: theme              # "theme" (HA --primary-color, default) or "thessla"
+mode_control: tiles        # "tiles" (default), "select" (a button with a list opening upwards)
+                           # or "none" (no mode or intensity controls, the diagram only)
 functions:                 # which special functions to show (default: all)
   - Wietrzenie
   - Pusty Dom
@@ -33,8 +36,13 @@ entities: {}               # override auto-detection per role (see the editor)
 ```
 
 - **Language** follows the HA user (pl/en). Values written to `select` entities stay Polish.
+- **Power**: the header icon shows whether the unit runs and opens the device page; the card has no
+  power toggle (switch the unit off on the device page).
 - **Modes**: Auto/Manual toggle + special functions in one grid; Temporary is a read-only
   indicator. The active mode takes over the UI; the intensity slider shows only in Manual.
+  With `mode_control: select` the same choices sit in a list behind one button, next to the
+  intensity slider in a single row (the list opens upwards over the card; `functions` limits
+  it the same way). Picking the current entry only closes the list.
 - **Bypass**: the chip toggles the bypass *function* (reg 4320); the diagram badge shows the
   actuator open now (coil 9). With the extra fork registers you can switch the badge to the true
   status (`sensor.…_status_bypass`, reg 4330) via the entity override.

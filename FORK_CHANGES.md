@@ -1,5 +1,29 @@
 # Fork changes — extra Modbus registers
 
+## v0.7.3 — card 3.4.0 — mode list, diagram-only option, no power toggle on the card
+
+- Card: new option `mode_control: select` (also in the visual editor as "Mode selector: Tiles /
+  Drop-down list"). The mode tiles give way to one row: a button showing the current mode with its
+  setting ("Ręczny · 30%", "Auto · harmonogram", "Wietrzenie · 100% · 25 min") and, in Manual, the
+  intensity slider next to it. The button opens the list of modes upwards as an overlay, so the card
+  does not grow; `functions` limits the list exactly like the tiles. A function started by the
+  schedule or a sensor is outlined, Temporary is shown only while active and cannot be picked,
+  picking the current entry only closes the list, and Esc or a click elsewhere in the card closes
+  it. Like a tile, the button spins and stays locked until the unit confirms the change.
+- Card: in the list, Auto and Manual stop a function started by the schedule or a sensor, as the
+  tiles do; while waiting for the unit the spinner takes the arrow's place on the button, and the
+  slider next to it is 34 px high like the button.
+- Card: new option `show_status: false` (editor: "Status line") hides the grey summary line under the
+  diagram, useful when the mode button already says the same.
+- Card: `mode_control: none` hides the mode and intensity controls, leaving the diagram (and the
+  status line) only.
+- Card: **the header icon no longer switches the unit on and off.** It shows whether the unit runs and
+  opens the device page, where the power switch stays; one tap on a dashboard can no longer stop the
+  ventilation.
+- Card: a special-function select that is `unavailable` or `unknown` no longer counts as a running
+  function (before, no tile was lit and the status read "unavailable").
+- Tiles stay the default and behave as before.
+
 ## v0.7.2 — card 3.3.2 — FPX power label removed
 
 - Card: the estimated FPX power is no longer printed on the diagram; the coil's warm colour shows

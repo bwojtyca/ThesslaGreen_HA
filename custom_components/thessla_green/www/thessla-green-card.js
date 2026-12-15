@@ -15,7 +15,7 @@
  * MUST stay in Polish. Only their on-screen labels are localized.
  */
 
-const TG_VERSION = "3.3.2";
+const TG_VERSION = "3.4.0";
 
 // ---------------------------------------------------------------------------
 //  Entity handling. The card auto-detects the ThesslaGreen entities at runtime
@@ -299,7 +299,6 @@ const PENDING_TIMEOUT = 15000;
 // Manual-intensity slider: coalesce dragging into a single write. The modbus
 // request fires only after the user has been quiet this long (ms).
 const SPEED_DEBOUNCE = 900;
-const SCOPE_ALL = ["power", "season", "intensity", "modes", "bypass"];
 
 class ThesslaGreenCard extends HTMLElement {
   constructor() {
@@ -328,8 +327,9 @@ class ThesslaGreenCard extends HTMLElement {
       functions: Array.isArray(config.functions) ? config.functions : null,
       metrics: Array.isArray(config.metrics) ? config.metrics : null,
       accent: config.accent === "thessla" ? "thessla" : "theme",
-      // How the mode is picked: a row of tiles, or a button with a list opening upwards.
-      mode_control: config.mode_control === "select" ? "select" : "tiles",
+      // How the mode is picked: a row of tiles, a button with a list opening upwards, or not at all
+      // ("none": no mode or intensity controls, the card only shows the unit).
+      mode_control: ["select", "none"].includes(config.mode_control) ? config.mode_control : "tiles",
       entities: { ...(config.entities || {}) },
     };
     if (this._menuOpen) this._setMenuOpen(false);
@@ -919,7 +919,8 @@ class ThesslaGreenCard extends HTMLElement {
     const modeRows = modeItems.map((item) =>
       `<button class="mrow${item.readOnly ? " ro" : ""}" data-kind="${item.kind}" data-val="${item.val}" role="option" aria-selected="false">
          ${this._icon(item.icon)}<span class="mrow-label">${item.label}</span><small class="msub"></small></button>`).join("");
-    const modeControl = c.mode_control === "select"
+    const modeControl = c.mode_control === "none" ? ""
+      : c.mode_control === "select"
       ? `<div class="ctl-row" data-el="ctl-row">
             <div class="mode-pick" data-el="mode-pick">
               <button class="mchip" data-el="mchip" aria-haspopup="listbox" aria-expanded="false">
@@ -937,7 +938,7 @@ class ThesslaGreenCard extends HTMLElement {
       <ha-card>
         <div class="wrap" data-off="false" data-accent="${c.accent}">
           <header>
-            <button class="dev" data-el="power" title="${t("power")}">${this._icon(ICONS.power)}</button>
+            <button class="dev" data-el="power" title="${t("device")}">${this._icon(ICONS.power)}</button>
             <span class="title" data-el="title" title="${t("device")}">${c.name || t("name")}</span>
             <div class="head-right">
               <button class="warn" data-el="warn" hidden>${this._icon(ICONS.alert)}</button>
@@ -1279,11 +1280,9 @@ class ThesslaGreenCard extends HTMLElement {
   _wire() {
     const en = () => this._entities;
 
-    this._e.power.onclick = () => {
-      const want = !this._isOn(en().power);
-      this._toggleSwitch(en().power, want);
-      this._lock(SCOPE_ALL, this._e.power, () => this._isOn(en().power) === want);
-    };
+    // The device icon only shows whether the unit runs; switching it off is left to the device page,
+    // so one tap on the card can never stop the ventilation.
+    this._e.power.onclick = () => this._openDevice();
 
     this._e.warn.onclick = () => this._moreInfo(this._warnTarget);
     this._e.title.onclick = () => this._openDevice();
@@ -1298,12 +1297,12 @@ class ThesslaGreenCard extends HTMLElement {
     // Native range slider. Dragging fires `input` continuously → we paint the
     // fill optimistically and (re)arm a debounce; the modbus write goes out only
     // after SPEED_DEBOUNCE ms of no further movement, so one drag = one request.
-    const input = this._e.speedInput;
+    const input = this._e.speedInput; // absent with mode_control: none
     const paint = (v) => {
       input.style.setProperty("--pct", v);
       this._e.speedCap.textContent = `${this._t("intensity")} · ${v}%`;
     };
-    input.oninput = () => {
+    if (input) input.oninput = () => {
       const v = clamp(Math.round(Number(input.value)), 0, 100);
       this._speedTarget = v;
       paint(v);
@@ -1454,9 +1453,11 @@ class ThesslaGreenCard extends HTMLElement {
     const speedPct = Math.round(clamp(speed ?? 0, 0, 100));
     // Don't yank the thumb from under the user's finger: only sync the input's
     // value from state when nothing is pending. Always keep the fill (--pct) in sync.
-    if (!intensityPending) e.speedInput.value = String(speedPct);
-    e.speedInput.style.setProperty("--pct", speedPct);
-    e.speedCap.textContent = speed === null ? t("intensity") : `${t("intensity")} · ${speedPct}%`;
+    if (e.speedInput) {
+      if (!intensityPending) e.speedInput.value = String(speedPct);
+      e.speedInput.style.setProperty("--pct", speedPct);
+      e.speedCap.textContent = speed === null ? t("intensity") : `${t("intensity")} · ${speedPct}%`;
+    }
 
     // Real current airflow (registers 256/257) — truthful in every mode.
     const flowSup = this._num(en.flow_supply);
@@ -1968,6 +1969,7 @@ const EDITOR_I18N = {
     show_schedule: "Schedule chart (under Auto)", show_calendar: "Schedule calendar",
     accent: "Colours", accent_theme: "Home Assistant theme", accent_thessla: "ThesslaGreen",
     mode_control: "Mode selector", mode_control_tiles: "Tiles", mode_control_select: "Drop-down list",
+    mode_control_none: "Hidden (diagram only)",
     entities: "Entities (override auto-detection)",
     power: "Power (switch)", mode_switch: "Mode Auto/Manual (switch)", mode_state: "Mode state (sensor)",
     speed: "Intensity (number)", special: "Special functions (select)", season: "Season (select)",
@@ -1986,6 +1988,7 @@ const EDITOR_I18N = {
     show_schedule: "Wykres harmonogramu (przy Auto)", show_calendar: "Kalendarz harmonogramu",
     accent: "Kolory", accent_theme: "Motyw Home Assistant", accent_thessla: "ThesslaGreen",
     mode_control: "Wybór trybu", mode_control_tiles: "Kafelki", mode_control_select: "Lista rozwijana",
+    mode_control_none: "Ukryty (sam schemat)",
     entities: "Encje (nadpisanie auto-wykrywania)",
     power: "Zasilanie (switch)", mode_switch: "Tryb Auto/Ręczny (switch)", mode_state: "Stan trybu (sensor)",
     speed: "Intensywność (number)", special: "Funkcje specjalne (select)", season: "Sezon (select)",
@@ -2066,6 +2069,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
             options: [
               { value: "tiles", label: t("mode_control_tiles") },
               { value: "select", label: t("mode_control_select") },
+              { value: "none", label: t("mode_control_none") },
             ],
           },
         },
@@ -2114,7 +2118,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
       show_schedule: c.show_schedule !== false,
       show_calendar: c.show_calendar === true,
       accent: c.accent === "thessla" ? "thessla" : "theme",
-      mode_control: c.mode_control === "select" ? "select" : "tiles",
+      mode_control: ["select", "none"].includes(c.mode_control) ? c.mode_control : "tiles",
       functions: Array.isArray(c.functions) ? c.functions : SPECIAL_FUNCTIONS.map((f) => f.option),
       metrics: Array.isArray(c.metrics) ? c.metrics : STATS.map((s) => s.key),
       ...(c.entities || {}),
@@ -2168,7 +2172,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
     // Advanced (YAML-only) flow-speed curve — preserve it across visual edits.
     if (Array.isArray(this._config.flow_curve)) out.flow_curve = this._config.flow_curve;
     if (value.accent === "thessla") out.accent = "thessla";
-    if (value.mode_control === "select") out.mode_control = "select"; // tiles is the default
+    if (["select", "none"].includes(value.mode_control)) out.mode_control = value.mode_control; // tiles is the default
     const allFns = SPECIAL_FUNCTIONS.map((f) => f.option);
     if (Array.isArray(value.functions) && value.functions.length && value.functions.length < allFns.length) {
       out.functions = value.functions;
