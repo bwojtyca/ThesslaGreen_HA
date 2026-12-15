@@ -208,6 +208,7 @@ const ICONS = {
   filter: "M12,3A9,9 0 0,0 3,12H5A7,7 0 0,1 12,5A7,7 0 0,1 19,12H21A9,9 0 0,0 12,3M12,7A5,5 0 0,0 7,12H9A3,3 0 0,1 12,9A3,3 0 0,1 15,12H17A5,5 0 0,0 12,7M11,13V19H13V13H11M11,20V22H13V20H11Z",
   bypass: "M12 14a2 2 0 0 1 2 2a2 2 0 0 1-2 2a2 2 0 0 1-2-2a2 2 0 0 1 2-2m11.46-5.14l-1.59 6.89L15 14.16l3.8-2.38A7.97 7.97 0 0 0 12 8c-3.95 0-7.23 2.86-7.88 6.63l-1.97-.35C2.96 9.58 7.06 6 12 6c3.58 0 6.73 1.89 8.5 4.72z",
   alert: "M13,14H11V10H13M13,18H11V16H13M1,21H23L12,2L1,21Z",
+  chevronDown: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
 };
 
 // Airflow stream colours (semantic — always shown, in both palettes).
@@ -326,8 +327,11 @@ class ThesslaGreenCard extends HTMLElement {
       functions: Array.isArray(config.functions) ? config.functions : null,
       metrics: Array.isArray(config.metrics) ? config.metrics : null,
       accent: config.accent === "thessla" ? "thessla" : "theme",
+      // How the mode is picked: a row of tiles, or a button with a list opening upwards.
+      mode_control: config.mode_control === "select" ? "select" : "tiles",
       entities: { ...(config.entities || {}) },
     };
+    if (this._menuOpen) this._setMenuOpen(false);
     this._speedEase = cubicBezier(...this._config.flow_curve);  // built once per config
     this._entities = null;
     this._resolvedViaRegistry = false;
@@ -470,6 +474,25 @@ class ThesslaGreenCard extends HTMLElement {
     }
   }
 
+  // Open or close the mode list (mode_control: select). The state survives re-renders; while the
+  // list is open, Esc anywhere closes it.
+  _setMenuOpen(open) {
+    this._menuOpen = open;
+    if (open && !this._escListener) {
+      this._escListener = (ev) => { if (ev.key === "Escape") this._setMenuOpen(false); };
+      window.addEventListener("keydown", this._escListener);
+    } else if (!open && this._escListener) {
+      window.removeEventListener("keydown", this._escListener);
+      this._escListener = null;
+    }
+    if (this._e && this._e.mmenu) this._e.mmenu.hidden = !open;
+    if (this._e && this._e.mchip) this._e.mchip.setAttribute("aria-expanded", String(open));
+  }
+
+  disconnectedCallback() {
+    if (this._menuOpen) this._setMenuOpen(false);
+  }
+
   // Config summary shown under each mode tile (intensity %, + duration for timed
   // modes; the manual/temporary setpoints stay visible on any mode).
   _tileSub(kind, val, en) {
@@ -564,7 +587,7 @@ class ThesslaGreenCard extends HTMLElement {
   // Active special function option (or null when none / "Brak trybu").
   _activeSpecial() {
     const s = this._state(this._entities.special);
-    return s != null && s !== SPECIAL_NONE ? s : null;
+    return s != null && s !== SPECIAL_NONE && s !== "unavailable" && s !== "unknown" ? s : null;
   }
   // Raw specialMode register code (4224), exposed by the integration as an
   // attribute. Lets us distinguish schedule/sensor-triggered airing (3-6/8/9)
@@ -849,7 +872,8 @@ class ThesslaGreenCard extends HTMLElement {
     const c = this._config;
     const t = (k) => this._t(k);
     // Unified mode tiles: Auto, Manual, visible specials, and (read-only) Temporary.
-    const modeTiles = this._modeItems().map((item) =>
+    const modeItems = this._modeItems();
+    const modeTiles = modeItems.map((item) =>
       `<button class="mtile${item.readOnly ? " ro" : ""}" data-kind="${item.kind}" data-val="${item.val}" title="${item.label}">
          ${this._icon(item.icon)}<span>${item.label}</span><small class="msub" data-el="msub"></small></button>`).join("");
 
@@ -880,6 +904,33 @@ class ThesslaGreenCard extends HTMLElement {
         ? `<div class="stats" data-el="stats">${stats.map(statCell).join("")}</div>`
         : "";
 
+    // Intensity: only shown/editable in Manual mode. Native range input (drag-friendly); gradient
+    // fill via --pct, caption overlaid.
+    const speedRow = `<div class="speed-row" data-el="speed-row">
+            <div class="speed-track" data-el="speed-track">
+              <input class="speed-input" data-el="speed-input" type="range" min="0" max="100" step="1" value="0"
+                     aria-label="${t("intensity")}" />
+              <span class="speed-cap" data-el="speed-cap">${t("intensity")}</span>
+            </div>
+          </div>`;
+    // The mode choice: the tiles with the slider under them, or (mode_control: select) one row with a
+    // button whose list opens upwards over the card, and the slider next to it.
+    const modeRows = modeItems.map((item) =>
+      `<button class="mrow${item.readOnly ? " ro" : ""}" data-kind="${item.kind}" data-val="${item.val}" role="option" aria-selected="false">
+         ${this._icon(item.icon)}<span class="mrow-label">${item.label}</span><small class="msub"></small></button>`).join("");
+    const modeControl = c.mode_control === "select"
+      ? `<div class="ctl-row" data-el="ctl-row">
+            <div class="mode-pick" data-el="mode-pick">
+              <button class="mchip" data-el="mchip" aria-haspopup="listbox" aria-expanded="false">
+                <span class="mchip-ic" data-el="mchip-ic"></span><span class="mchip-text" data-el="mchip-text"></span>${this._icon(ICONS.chevronDown, "chev")}
+              </button>
+              <div class="mmenu" data-el="mmenu" role="listbox" hidden>${modeRows}</div>
+            </div>
+            ${speedRow}
+          </div>`
+      : `<div class="modes" data-el="modes">${modeTiles}</div>
+          ${speedRow}`;
+
     this.shadowRoot.innerHTML = `
       <style>${this._css()}</style>
       <ha-card>
@@ -899,17 +950,7 @@ class ThesslaGreenCard extends HTMLElement {
 
           <div class="status" data-el="status"></div>
 
-          <div class="modes" data-el="modes">${modeTiles}</div>
-
-          <!-- Intensity: only shown/editable in Manual mode. Native range input
-               (drag-friendly); gradient fill via --pct, caption overlaid. -->
-          <div class="speed-row" data-el="speed-row">
-            <div class="speed-track" data-el="speed-track">
-              <input class="speed-input" data-el="speed-input" type="range" min="0" max="100" step="1" value="0"
-                     aria-label="${t("intensity")}" />
-              <span class="speed-cap" data-el="speed-cap">${t("intensity")}</span>
-            </div>
-          </div>
+          ${modeControl}
 
           <!-- Mini schedule chart: shown under the tiles when Auto is active -->
           <div class="sched-mini" data-el="sched-mini" hidden>
@@ -963,6 +1004,12 @@ class ThesslaGreenCard extends HTMLElement {
       schedTip: q("sched-tip"),
       schedCal: q("sched-cal"),
       modes: q("modes"),
+      ctlRow: q("ctl-row"),
+      modePick: q("mode-pick"),
+      mchip: q("mchip"),
+      mchipIc: q("mchip-ic"),
+      mchipText: q("mchip-text"),
+      mmenu: q("mmenu"),
       stEff: q("st-eff"),
       stPow: q("st-pow"),
       stCop: q("st-cop"),
@@ -1003,7 +1050,8 @@ class ThesslaGreenCard extends HTMLElement {
       hex: this.shadowRoot.querySelector(".hex"),
       flows: this.shadowRoot.querySelectorAll(".flow"),
     };
-    this._e.modeTiles = Array.from(this._e.modes.querySelectorAll(".mtile"));
+    this._e.modeTiles = this._e.modes ? Array.from(this._e.modes.querySelectorAll(".mtile")) : [];
+    this._e.modeRows = this._e.mmenu ? Array.from(this._e.mmenu.querySelectorAll(".mrow")) : [];
 
     this._wire();
     this._built = true;
@@ -1276,6 +1324,24 @@ class ThesslaGreenCard extends HTMLElement {
       tl.onclick = () => this._chooseMode(tl.dataset.kind, tl.dataset.val, tl, { toggleOff: true });
     });
 
+    // The mode list: picking the current entry (or the read-only Temporary) only closes it.
+    if (this._e.mchip) {
+      this._e.mchip.onclick = () => this._setMenuOpen(!this._menuOpen);
+      this._e.modeRows.forEach((row) => {
+        row.onclick = () => {
+          const item = this._modeItems().find((x) => x.kind === row.dataset.kind && x.val === row.dataset.val);
+          this._setMenuOpen(false);
+          if (item && !item.readOnly && !item.active && !item.auto) this._chooseMode(item.kind, item.val, this._e.mchip);
+        };
+      });
+      if (!this._closeOnClickWired) { // the shadow root outlives a rebuild, so wire it once
+        this._closeOnClickWired = true;
+        this.shadowRoot.addEventListener("click", (ev) => {
+          if (this._menuOpen && this._e.modePick && !ev.composedPath().includes(this._e.modePick)) this._setMenuOpen(false);
+        });
+      }
+    }
+
     this._e.bypass.onclick = () => {
       const want = !this._isOn(en().bypass);
       this._toggleSwitch(en().bypass, want);
@@ -1322,6 +1388,8 @@ class ThesslaGreenCard extends HTMLElement {
     apply(this._e.season, "season");
     apply(this._e.speedTrack, "intensity");
     this._e.modeTiles.forEach((tl) => tl.dataset.kind !== "temp" && apply(tl, "modes"));
+    apply(this._e.mchip, "modes");
+    if (this._e.mchip && this._e.wrap.dataset.off === "true") this._e.mchip.disabled = true;
     apply(this._e.bypass, "bypass");
   }
 
@@ -1409,6 +1477,25 @@ class ThesslaGreenCard extends HTMLElement {
       const sub = tl.querySelector(".msub");
       if (sub) sub.textContent = item.sub;
     });
+
+    // The mode list: rows like the tiles; the button shows a function picked by hand, else the base mode.
+    if (e.mchip) {
+      e.modeRows.forEach((row) => {
+        const item = items.find((x) => x.kind === row.dataset.kind && x.val === row.dataset.val);
+        if (!item) return;
+        row.classList.toggle("active", item.active);
+        row.classList.toggle("auto-trig", item.auto);
+        row.setAttribute("aria-selected", String(item.active));
+        row.hidden = !item.visible;
+        row.querySelector(".msub").textContent = item.sub;
+      });
+      const current = items.find((x) => x.active && x.kind === "special") || items.find((x) => x.active);
+      e.mchipIc.innerHTML = current ? this._icon(current.icon) : "";
+      e.mchipText.textContent = current ? [current.label, current.sub].filter(Boolean).join(" · ") : "—";
+      e.mchip.classList.toggle("accent", !!current && current.kind === "special");
+      e.ctlRow.classList.toggle("solo", e.speedRow.hidden);
+      if (!powerOn && this._menuOpen) this._setMenuOpen(false);
+    }
 
     // Status line: what currently controls the airflow (effective % + m³/h).
     const info = `${pctStr}${m3}`;
@@ -1606,7 +1693,8 @@ class ThesslaGreenCard extends HTMLElement {
       .wrap[data-off="true"] .speed-row,
       .wrap[data-off="true"] .bypass,
       .wrap[data-off="true"] .stats,
-      .wrap[data-off="true"] .modes { opacity:.42; filter:grayscale(.55); }
+      .wrap[data-off="true"] .modes,
+      .wrap[data-off="true"] .mode-pick { opacity:.42; filter:grayscale(.55); }
 
       /* Header */
       header { display:flex; align-items:center; gap:11px; }
@@ -1702,6 +1790,41 @@ class ThesslaGreenCard extends HTMLElement {
       /* Intensity — native range slider styled as a filled bar with a handle */
       .speed-row { display:flex; align-items:center; gap:12px; }
       .speed-row[hidden] { display:none; }
+
+      /* Mode list (mode_control: select): one row with the button and the slider; the list opens
+         upwards over the card and never changes its height. */
+      .ctl-row { position:relative; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+      .ctl-row.solo .mode-pick { grid-column:1 / -1; }
+      .ctl-row .speed-row { min-width:0; }
+      .mode-pick { min-width:0; }
+      .mchip { width:100%; height:34px; box-sizing:border-box; display:flex; align-items:center; gap:6px;
+               padding:0 8px 0 10px; border-radius:12px; background:var(--secondary-background-color);
+               border:1px solid var(--divider-color); color:var(--primary-text-color); font:inherit; cursor:pointer; }
+      .mchip:hover, .mchip[aria-expanded="true"] { border-color:var(--tg-accent); }
+      .mchip .ic { width:16px; height:16px; flex:none; fill:var(--secondary-text-color); }
+      .mchip-ic { display:contents; }
+      .mchip-text { flex:1; min-width:0; text-align:left; font-size:11.5px; font-weight:600;
+                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .mchip.accent .mchip-text { color:var(--tg-accent); }
+      .mchip.accent .mchip-ic .ic { fill:var(--tg-accent); }
+      .mmenu { position:absolute; left:0; right:0; bottom:calc(100% + 8px); z-index:10; padding:4px 0;
+               background:var(--secondary-background-color); border:1px solid var(--divider-color);
+               border-radius:12px; box-shadow:0 -12px 32px rgba(0,0,0,.45); }
+      .mmenu[hidden] { display:none; }
+      .mrow { width:100%; height:34px; box-sizing:border-box; display:grid; grid-template-columns:16px 1fr auto;
+              column-gap:10px; align-items:center; padding:0 12px; background:none; border:0;
+              color:var(--primary-text-color); font:inherit; text-align:left; cursor:pointer; }
+      .mrow + .mrow { border-top:1px solid var(--divider-color); } /* a hidden last row leaves no line */
+      .mrow[hidden] { display:none; }
+      .mrow:hover { background:rgba(127,127,127,.12); }
+      .mrow .ic { width:16px; height:16px; fill:var(--secondary-text-color); }
+      .mrow-label { font-size:11.5px; font-weight:600; }
+      .mrow .msub { font-size:10px; font-weight:600; color:var(--secondary-text-color); white-space:nowrap; }
+      .mrow.active { color:var(--tg-accent); }
+      .mrow.active .ic { fill:var(--tg-accent); }
+      .mrow.active .msub { color:var(--tg-accent); opacity:.85; }
+      .mrow.auto-trig { outline:1px dashed var(--tg-accent); outline-offset:-4px; border-radius:10px; }
+      .mrow.ro { cursor:default; }
       .speed-track { position:relative; flex:1; height:34px; }
       .speed-input { -webkit-appearance:none; appearance:none; width:100%; height:34px; margin:0;
                      border-radius:10px; border:1px solid var(--divider-color); cursor:pointer; outline:none;
