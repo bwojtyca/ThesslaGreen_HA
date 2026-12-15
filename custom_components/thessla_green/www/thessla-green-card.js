@@ -179,6 +179,9 @@ const SPECIAL_FUNCTIONS = [
   { option: "Kominek", key: "fn_fireplace", icon: "M22 22H2v-2h20zm0-16H2V3h20zm-2 1v12h-3v-8s-2.5-1-5-1s-5 1-5 1v8H4V7zm-5.5 7.67h-.03l.34.55l.06.12c.42 1.01.13 2.16-.66 2.9c-.71.66-1.71.83-2.63.71c-.87-.11-1.68-.66-2.13-1.42c-.15-.23-.26-.5-.32-.76L9 16.11c-.04-.96.34-1.97 1.06-2.57c-.33.72-.25 1.62.24 2.25l.06.08c.08.07.19.1.28.05c.09-.03.16-.12.16-.22l-.04-.14c-.53-1.39-.08-3.01 1.03-3.93c.31-.25.71-.48 1.08-.58c-.41.82-.26 1.88.38 2.52l.89.73zm-1.39 2.77c.26-.24.42-.64.39-1v-.19c-.12-.6-.65-.79-1-1.25l-.24-.45c-.13.3-.14.58-.09.91c.06.34.2.63.12.98c-.09.39-.39.78-.92.91c.3.29.78.52 1.27.36z", pct: "fireplace_pct", time: "fireplace_time", max: 100 },
 ];
 const SPECIAL_NONE = "Brak trybu";
+// special_code values of functions started by the schedule or a sensor (airing variants): they run
+// inside the base mode, unlike the ones picked on the panel or in Home Assistant (7/2/10/11).
+const AUTO_TRIGGERED_SPECIAL_CODES = [3, 4, 5, 6, 8, 9];
 
 // Read-only stats shown in the bottom section. Each is individually toggleable
 // via the `metrics` config (a list of keys; omitted = all). `filters` is a richer
@@ -418,6 +421,55 @@ class ThesslaGreenCard extends HTMLElement {
     if (flowP !== null && driveP !== null) return (flowP + driveP) / 2;
     return flowP != null ? flowP : driveP;
   }
+  // The mode choices in display order with their live state, shared by the tiles and the list:
+  // Auto, Manual, the special functions the config shows, and Temporary (read-only, visible only
+  // while active). `auto` marks a function the schedule or a sensor started (it runs inside the
+  // base mode, which stays active); a function picked by hand replaces the base mode.
+  _modeItems() {
+    const t = (k) => this._t(k);
+    const mode = this._mode();
+    const special = this._activeSpecial();
+    const autoTriggered = special !== null && AUTO_TRIGGERED_SPECIAL_CODES.includes(this._specialCode());
+    const chosenSpecial = special !== null && !autoTriggered;
+    const functions = SPECIAL_FUNCTIONS.filter((f) => !this._config.functions || this._config.functions.includes(f.option));
+    const items = [
+      { kind: "mode", val: "auto", icon: MODE_ICONS.auto, label: t("auto"), active: mode === 0 && !chosenSpecial },
+      { kind: "mode", val: "manual", icon: MODE_ICONS.manual, label: t("manual"), active: mode === 1 && !chosenSpecial },
+      ...functions.map((f) => ({ kind: "special", val: f.option, icon: f.icon, label: t(f.key),
+        active: special === f.option && !autoTriggered, auto: special === f.option && autoTriggered })),
+      { kind: "temp", val: "temporary", icon: MODE_ICONS.temporary, label: t("temporary"),
+        active: mode === 2 && !chosenSpecial, readOnly: true },
+    ];
+    return items.map((item) => {
+      let sub;
+      if (item.kind === "mode" && item.val === "auto") {
+        // Auto is schedule-driven: show what it is doing, the auto-started function or "harmonogram".
+        const fn = SPECIAL_FUNCTIONS.find((f) => f.option === special);
+        sub = mode !== 0 ? "" : autoTriggered ? (fn ? t(fn.key) : special) : t("schedule");
+      } else {
+        sub = this._tileSub(item.kind, item.val, this._entities);
+      }
+      return { auto: false, readOnly: false, ...item, sub, visible: item.kind !== "temp" || item.active };
+    });
+  }
+
+  // Pick a mode the way a tile does: Auto/Manual also cancels a running special function; a
+  // function is selected (with `toggleOff`, picking the running one cancels it). The control stays
+  // locked with a spinner until the unit confirms (the card never switches optimistically).
+  _chooseMode(kind, val, spinEl, { toggleOff = false } = {}) {
+    const en = this._entities;
+    if (kind === "mode") {
+      const wantMode = val === "auto" ? 0 : 1;
+      this._toggleSwitch(en.mode_switch, wantMode === 0); // on=Auto(0), off=Manual(1)
+      if (this._activeSpecial() !== null) this._selectOption(en.special, SPECIAL_NONE);
+      this._lock(["modes", "intensity"], spinEl, () => this._mode() === wantMode && this._activeSpecial() === null);
+    } else if (kind === "special") {
+      const want = toggleOff && this._state(en.special) === val ? SPECIAL_NONE : val;
+      this._selectOption(en.special, want);
+      this._lock(["modes", "intensity"], spinEl, () => (this._state(en.special) ?? SPECIAL_NONE) === want);
+    }
+  }
+
   // Config summary shown under each mode tile (intensity %, + duration for timed
   // modes; the manual/temporary setpoints stay visible on any mode).
   _tileSub(kind, val, en) {
@@ -796,17 +848,10 @@ class ThesslaGreenCard extends HTMLElement {
   _build() {
     const c = this._config;
     const t = (k) => this._t(k);
-    const fns = SPECIAL_FUNCTIONS.filter((f) => !c.functions || c.functions.includes(f.option));
-
     // Unified mode tiles: Auto, Manual, visible specials, and (read-only) Temporary.
-    const tile = (kind, val, icon, label, extra = "") =>
-      `<button class="mtile ${extra}" data-kind="${kind}" data-val="${val}" title="${label}">
-         ${this._icon(icon)}<span>${label}</span><small class="msub" data-el="msub"></small></button>`;
-    const modeTiles =
-      tile("mode", "auto", MODE_ICONS.auto, t("auto")) +
-      tile("mode", "manual", MODE_ICONS.manual, t("manual")) +
-      fns.map((f) => tile("special", f.option, f.icon, t(f.key))).join("") +
-      tile("temp", "temporary", MODE_ICONS.temporary, t("temporary"), "ro");
+    const modeTiles = this._modeItems().map((item) =>
+      `<button class="mtile${item.readOnly ? " ro" : ""}" data-kind="${item.kind}" data-val="${item.val}" title="${item.label}">
+         ${this._icon(item.icon)}<span>${item.label}</span><small class="msub" data-el="msub"></small></button>`).join("");
 
     // Stats section (borderless, configurable). `filters` gets an extra sub-line.
     const statKeys = c.metrics || STATS.map((s) => s.key);
@@ -1228,25 +1273,7 @@ class ThesslaGreenCard extends HTMLElement {
 
     this._e.modeTiles.forEach((tl) => {
       if (tl.dataset.kind === "temp") return; // read-only indicator
-      tl.onclick = () => {
-        const kind = tl.dataset.kind;
-        const val = tl.dataset.val;
-        if (kind === "mode") {
-          const wantMode = val === "auto" ? 0 : 1;
-          this._toggleSwitch(en().mode_switch, wantMode === 0); // on=Auto(0), off=Manual(1)
-          const hadSpecial = this._activeSpecial() !== null;
-          if (hadSpecial) this._selectOption(en().special, SPECIAL_NONE); // base mode cancels specials
-          this._lock(
-            ["modes", "intensity"],
-            tl,
-            () => this._mode() === wantMode && this._activeSpecial() === null
-          );
-        } else {
-          const want = this._state(en().special) === val ? SPECIAL_NONE : val;
-          this._selectOption(en().special, want);
-          this._lock(["modes", "intensity"], tl, () => (this._state(en().special) ?? SPECIAL_NONE) === want);
-        }
-      };
+      tl.onclick = () => this._chooseMode(tl.dataset.kind, tl.dataset.val, tl, { toggleOff: true });
     });
 
     this._e.bypass.onclick = () => {
@@ -1340,7 +1367,7 @@ class ThesslaGreenCard extends HTMLElement {
     // the base mode — the unit is still in Auto/Manual, so keep that tile lit and
     // show the function as automatic info. Panel-selected functions (7/2/10/11)
     // are a deliberate override and replace the base mode as before.
-    const autoTrig = specialActive && [3, 4, 5, 6, 8, 9].includes(this._specialCode());
+    const autoTrig = specialActive && AUTO_TRIGGERED_SPECIAL_CODES.includes(this._specialCode());
 
     // Manual intensity (register 4210) — meaningful only in Manual mode.
     // While a debounce/confirm is in flight, show the optimistic target; once the
@@ -1372,37 +1399,15 @@ class ThesslaGreenCard extends HTMLElement {
     if (e.speedRow) e.speedRow.hidden = !manualEditable;
 
     // Mode tiles: highlight the active one; show Temporary only when active.
+    const items = this._modeItems();
     e.modeTiles.forEach((tl) => {
-      const kind = tl.dataset.kind;
-      const val = tl.dataset.val;
-      let active = false;
-      if (kind === "special") {
-        const on = special === val;
-        active = on && !autoTrig;                          // filled only when user-selected
-        tl.classList.toggle("auto-trig", on && autoTrig);  // outlined "automatic" style
-      } else if (kind === "mode") {
-        const baseOn = (val === "auto" && mode === 0) || (val === "manual" && mode === 1);
-        active = baseOn && !(specialActive && !autoTrig);  // stays lit under auto-triggered specials
-      } else if (kind === "temp") {
-        active = !(specialActive && !autoTrig) && mode === 2;
-        tl.hidden = !active;
-      }
-      tl.classList.toggle("active", active);
+      const item = items.find((x) => x.kind === tl.dataset.kind && x.val === tl.dataset.val);
+      if (!item) return;
+      tl.classList.toggle("active", item.active);
+      tl.classList.toggle("auto-trig", item.auto);
+      tl.hidden = !item.visible;
       const sub = tl.querySelector(".msub");
-      if (sub) {
-        if (kind === "mode" && val === "auto") {
-          // Auto is schedule-driven: surface what it's doing — the active
-          // auto-triggered special (e.g. "Wietrzenie") or just "harmonogram".
-          if (mode === 0 && autoTrig) {
-            const fn = SPECIAL_FUNCTIONS.find((f) => f.option === special);
-            sub.textContent = fn ? t(fn.key) : special;
-          } else {
-            sub.textContent = mode === 0 ? t("schedule") : "";
-          }
-        } else {
-          sub.textContent = this._tileSub(kind, val, en);
-        }
-      }
+      if (sub) sub.textContent = item.sub;
     });
 
     // Status line: what currently controls the airflow (effective % + m³/h).
