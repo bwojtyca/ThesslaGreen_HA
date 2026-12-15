@@ -318,6 +318,7 @@ class ThesslaGreenCard extends HTMLElement {
       name: config.name,
       show_metrics: config.show_metrics !== false,
       show_diagram: config.show_diagram !== false,
+      show_status: config.show_status !== false,      // the grey summary line under the diagram
       show_bypass: config.show_bypass !== false,
       show_schedule: config.show_schedule !== false,   // mini schedule chart (under Auto)
       show_calendar: config.show_calendar === true,     // weekly schedule calendar (opt-in)
@@ -1324,14 +1325,18 @@ class ThesslaGreenCard extends HTMLElement {
       tl.onclick = () => this._chooseMode(tl.dataset.kind, tl.dataset.val, tl, { toggleOff: true });
     });
 
-    // The mode list: picking the current entry (or the read-only Temporary) only closes it.
+    // The mode list: picking the current entry (or the read-only Temporary) only closes it, except
+    // that Auto/Manual stop a running function even when that base mode is already on, as a tile does
+    // (a schedule- or sensor-started function runs inside the base mode, which stays current).
     if (this._e.mchip) {
       this._e.mchip.onclick = () => this._setMenuOpen(!this._menuOpen);
       this._e.modeRows.forEach((row) => {
         row.onclick = () => {
           const item = this._modeItems().find((x) => x.kind === row.dataset.kind && x.val === row.dataset.val);
           this._setMenuOpen(false);
-          if (item && !item.readOnly && !item.active && !item.auto) this._chooseMode(item.kind, item.val, this._e.mchip);
+          if (!item || item.readOnly) return;
+          const stopsRunningFunction = item.kind === "mode" && this._activeSpecial() !== null;
+          if ((!item.active && !item.auto) || stopsRunningFunction) this._chooseMode(item.kind, item.val, this._e.mchip);
         };
       });
       if (!this._closeOnClickWired) { // the shadow root outlives a rebuild, so wire it once
@@ -1516,7 +1521,7 @@ class ThesslaGreenCard extends HTMLElement {
     else if (mode === 2) status = `${t("temporary")}${info}`;
     else status = info.replace(/^ · /, "");
     e.status.textContent = status;
-    e.status.hidden = !status;
+    e.status.hidden = !status || !this._config.show_status;
 
     // Airflow animation — per-duct speed from each fan's flow ÷ nominal (%),
     // scaled linearly: 0% → 5s (slow crawl), 100% → 0.25s. Intake follows the
@@ -1796,6 +1801,8 @@ class ThesslaGreenCard extends HTMLElement {
       .ctl-row { position:relative; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
       .ctl-row.solo .mode-pick { grid-column:1 / -1; }
       .ctl-row .speed-row { min-width:0; }
+      /* the slider matches the button next to it: 34 px with its border, same corner radius */
+      .ctl-row .speed-input { box-sizing:border-box; border-radius:12px; }
       .mode-pick { min-width:0; }
       .mchip { width:100%; height:34px; box-sizing:border-box; display:flex; align-items:center; gap:6px;
                padding:0 8px 0 10px; border-radius:12px; background:var(--secondary-background-color);
@@ -1807,6 +1814,9 @@ class ThesslaGreenCard extends HTMLElement {
                     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .mchip.accent .mchip-text { color:var(--tg-accent); }
       .mchip.accent .mchip-ic .ic { fill:var(--tg-accent); }
+      /* waiting for the unit: the spinner takes the arrow's place, the text stays readable */
+      .mchip.pending .chev { visibility:hidden; }
+      .mchip.pending::after { left:auto; right:10px; margin:-8px 0 0; }
       .mmenu { position:absolute; left:0; right:0; bottom:calc(100% + 8px); z-index:10; padding:4px 0;
                background:var(--secondary-background-color); border:1px solid var(--divider-color);
                border-radius:12px; box-shadow:0 -12px 32px rgba(0,0,0,.45); }
@@ -1953,7 +1963,7 @@ const EDITOR_ROLES = [
 
 const EDITOR_I18N = {
   en: {
-    name: "Name", show_diagram: "Airflow diagram",
+    name: "Name", show_diagram: "Airflow diagram", show_status: "Status line (under the diagram)",
     show_bypass: "Bypass section", show_metrics: "Statistics section", functions: "Special functions shown", metrics: "Statistics shown",
     show_schedule: "Schedule chart (under Auto)", show_calendar: "Schedule calendar",
     accent: "Colours", accent_theme: "Home Assistant theme", accent_thessla: "ThesslaGreen",
@@ -1971,7 +1981,7 @@ const EDITOR_I18N = {
     comfort: "ECO/Comfort", erv: "ERV mode",
   },
   pl: {
-    name: "Nazwa", show_diagram: "Schemat przepływu",
+    name: "Nazwa", show_diagram: "Schemat przepływu", show_status: "Linia stanu (pod schematem)",
     show_bypass: "Sekcja bypass", show_metrics: "Sekcja statystyk", functions: "Widoczne funkcje specjalne", metrics: "Widoczne statystyki",
     show_schedule: "Wykres harmonogramu (przy Auto)", show_calendar: "Kalendarz harmonogramu",
     accent: "Kolory", accent_theme: "Motyw Home Assistant", accent_thessla: "ThesslaGreen",
@@ -2031,6 +2041,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
     return [
       { name: "name", selector: { text: {} } },
       { name: "show_diagram", selector: { boolean: {} } },
+      { name: "show_status", selector: { boolean: {} } },
       { name: "show_bypass", selector: { boolean: {} } },
       { name: "show_metrics", selector: { boolean: {} } },
       { name: "show_schedule", selector: { boolean: {} } },
@@ -2097,6 +2108,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
     return {
       name: c.name ?? "",
       show_diagram: c.show_diagram !== false,
+      show_status: c.show_status !== false,
       show_bypass: c.show_bypass !== false,
       show_metrics: c.show_metrics !== false,
       show_schedule: c.show_schedule !== false,
@@ -2148,6 +2160,7 @@ class ThesslaGreenCardEditor extends HTMLElement {
     const out = { type: this._config.type || "custom:thessla-green-card" };
     if (value.name) out.name = value.name;
     if (value.show_diagram === false) out.show_diagram = false;
+    if (value.show_status === false) out.show_status = false;
     if (value.show_bypass === false) out.show_bypass = false;
     if (value.show_metrics === false) out.show_metrics = false;
     if (value.show_schedule === false) out.show_schedule = false;
